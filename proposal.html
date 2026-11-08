@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Technical proposal for a small ray tracer built for CS184.">
+    <title>Proposal | A Tiny Ray Tracer</title>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="index.html">CS184 <span>Final Project</span></a>
+      <nav aria-label="Main navigation">
+        <a href="index.html">Demo</a>
+        <a href="proposal.html" aria-current="page">Proposal</a>
+        <a href="final.html">Final submission</a>
+      </nav>
+    </header>
+    <main>
+      <section class="hero">
+        <p class="eyebrow">Technical proposal</p>
+        <h1>A Tiny Ray Tracer</h1>
+        <p class="lede">An educational, browser-based renderer that makes the path from camera rays to shaded pixels easy to inspect.</p>
+      </section>
+      <article class="panel content-panel">
+        <h2>Motivation</h2>
+        <p>Ray tracing provides a direct way to connect core graphics concepts: camera projection, geometric intersection, surface normals, and illumination. The goal is to implement these ideas in a small renderer whose output can be explored without installing a graphics framework.</p>
+      </article>
+      <article class="panel content-panel">
+        <h2>Technical approach</h2>
+        <ul>
+          <li>Generate a primary ray from the camera through each pixel on an image plane.</li>
+          <li>Intersect each ray with analytic spheres and a horizontal ground plane; shade the closest positive hit.</li>
+          <li>Use an ambient-plus-Lambertian diffuse model with a Blinn–Phong specular highlight.</li>
+          <li>Cast a directional shadow ray to provide a simple, toggleable hard-shadow effect.</li>
+          <li>Write the resulting colors into a browser canvas, with no external dependencies.</li>
+        </ul>
+      </article>
+      <article class="panel content-panel">
+        <h2>Scope and evaluation</h2>
+        <p>The initial scope is deliberately limited to a fixed scene and one directional light. The renderer will be evaluated by checking the rendered image for correctly placed silhouettes, visible diffuse and specular response, and shadows that change when the shadow option is disabled. Performance and implementation clarity are also goals; the scene is small enough to render synchronously in a browser.</p>
+      </article>
+      <article class="panel content-panel">
+        <h2>Planned milestones</h2>
+        <ol>
+          <li>Implement camera rays and ray–sphere intersection.</li>
+          <li>Add the ground plane, surface shading, and shadow rays.</li>
+          <li>Build the project pages and verify rendering in a browser.</li>
+        </ol>
+      </article>
+    </main>
+    <footer><p>CS184 Computer Graphics · <a href="index.html">Return to the demo</a></p></footer>
+  </body>
+</html>

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Final project report for A Tiny Ray Tracer, a CS184 graphics project.">
+    <title>Final Submission | A Tiny Ray Tracer</title>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="index.html">CS184 <span>Final Project</span></a>
+      <nav aria-label="Main navigation">
+        <a href="index.html">Demo</a>
+        <a href="proposal.html">Proposal</a>
+        <a href="final.html" aria-current="page">Final submission</a>
+      </nav>
+    </header>
+    <main>
+      <section class="hero">
+        <p class="eyebrow">Final submission</p>
+        <h1>A Tiny Ray Tracer</h1>
+        <p class="lede">A per-pixel CPU renderer for a small scene of spheres and a checkerboard floor.</p>
+      </section>
+      <article class="panel content-panel">
+        <h2>Overview</h2>
+        <p>The final project implements a basic ray tracer in JavaScript and displays its output in an HTML canvas. Each pixel receives a primary ray from a fixed perspective camera. The renderer tests that ray against the scene, selects the nearest visible surface, and computes a shaded color.</p>
+      </article>
+      <article class="panel content-panel">
+        <h2>Implementation</h2>
+        <ul>
+          <li><strong>Geometry:</strong> sphere intersections use the quadratic equation; a ray–plane test adds the floor.</li>
+          <li><strong>Lighting:</strong> ambient and Lambertian diffuse terms provide base shading. A Blinn–Phong half-vector term adds material-dependent highlights.</li>
+          <li><strong>Shadows:</strong> a ray toward the directional light tests whether a sphere blocks the surface. The UI can disable this pass for comparison.</li>
+          <li><strong>Output:</strong> the renderer writes RGBA values into a 480 × 300 canvas image buffer. The implementation uses only browser APIs.</li>
+        </ul>
+      </article>
+      <article class="panel content-panel">
+        <h2>Results and limitations</h2>
+        <p>The scene demonstrates distinct colored spheres, specular highlights, a patterned floor, and hard cast shadows. Rendering again or toggling shadows recomputes the image in the browser. The implementation is intentionally a small teaching example: it does not include reflections, refraction, anti-aliasing, acceleration structures, or physically based light transport. It also uses a fixed camera and scene rather than a general-purpose scene editor.</p>
+      </article>
+      <article class="panel content-panel">
+        <h2>How to explore</h2>
+        <p>Open the <a href="index.html">interactive demo</a> and toggle hard shadows to compare the direct-lighting result. The <a href="proposal.html">technical proposal</a> describes the initial goals and planned method.</p>
+      </article>
+    </main>
+    <footer><p>CS184 Computer Graphics · <a href="index.html">Return to the demo</a></p></footer>
+  </body>
+</html>

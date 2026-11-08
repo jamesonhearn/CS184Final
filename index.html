@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="A tiny browser-based ray tracer for a CS184 computer graphics project.">
+    <title>A Tiny Ray Tracer | CS184</title>
+    <link rel="stylesheet" href="styles.css">
+    <script src="raytracer.js" defer></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="index.html">CS184 <span>Final Project</span></a>
+      <nav aria-label="Main navigation">
+        <a href="index.html" aria-current="page">Demo</a>
+        <a href="proposal.html">Proposal</a>
+        <a href="final.html">Final submission</a>
+      </nav>
+    </header>
+    <main>
+      <section class="hero">
+        <p class="eyebrow">Computer Graphics · Fall 2026</p>
+        <h1>A Tiny Ray Tracer</h1>
+        <p class="lede">A compact look at how rays, geometry, and light come together to make an image.</p>
+      </section>
+      <section class="demo panel" aria-labelledby="demo-heading">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">Live rendering</p>
+            <h2 id="demo-heading">A scene from the camera</h2>
+          </div>
+          <button id="render-button" type="button">Render again</button>
+        </div>
+        <div class="canvas-frame">
+          <canvas id="scene" width="480" height="300" aria-label="Ray-traced scene with three spheres and a floor">
+            Your browser does not support canvas.
+          </canvas>
+        </div>
+        <div class="demo-footer">
+          <label><input id="shadows" type="checkbox" checked> Hard shadows</label>
+          <p id="render-status" role="status">Rendering scene…</p>
+        </div>
+      </section>
+      <section class="overview">
+        <article class="panel">
+          <p class="eyebrow">The idea</p>
+          <h2>Trace light backward</h2>
+          <p>For every pixel, the renderer shoots a ray from the camera and finds the nearest surface it hits. The surface normal and light direction determine the pixel's color.</p>
+        </article>
+        <article class="panel">
+          <p class="eyebrow">Explore the write-up</p>
+          <h2>From plan to result</h2>
+          <p>Read the <a href="proposal.html">technical proposal</a> for the goals and method, then see the <a href="final.html">final submission</a> for implementation details and limitations.</p>
+        </article>
+      </section>
+    </main>
+    <footer><p>CS184 Computer Graphics · A Tiny Ray Tracer</p></footer>
+  </body>
+</html>
