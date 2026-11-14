@@ -6,6 +6,9 @@
 
 #include "camera.h"
 #include "cloth.h"
+#include "SimulationCore.h"
+#include "SimulationWorker.h"
+#include "TubeScene.h"
 #include "collision/collisionObject.h"
 
 using namespace nanogui;
@@ -23,6 +26,7 @@ public:
   void loadCloth(Cloth *cloth);
   void loadClothParameters(ClothParameters *cp);
   void loadCollisionObjects(vector<CollisionObject *> *objects);
+	void loadVerificationScene(const TubeScene &scene);
   virtual bool isAlive();
   virtual void drawContents();
 
@@ -133,6 +137,10 @@ private:
 
   bool is_alive = true;
   int diagnostics_log_counter = 0;
+  std::unique_ptr<SimulationWorker> simulation_worker;
+  uint64_t single_updates_requested = 0;
+  bool has_verification_scene = false;
+  TubeScene verification_scene;
 
   Vector2i default_window_size = Vector2i(1024, 800);
 };

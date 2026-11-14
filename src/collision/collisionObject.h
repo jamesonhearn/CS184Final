@@ -1,17 +1,17 @@
 #ifndef COLLISIONOBJECT
 #define COLLISIONOBJECT
 
-#include <nanogui/nanogui.h>
+namespace nanogui { class GLShader; }
 
 #include "../clothMesh.h"
 
 using namespace CGL;
 using namespace std;
-using namespace nanogui;
 
 class CollisionObject {
 public:
-  virtual void render(GLShader &shader) = 0;
+	virtual ~CollisionObject() {}
+  virtual void render(nanogui::GLShader &shader) = 0;
   virtual void collide(PointMass &pm) = 0;
 
 private:

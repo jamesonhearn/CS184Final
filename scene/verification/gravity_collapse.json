@@ -1,0 +1,28 @@
+{
+  "scenario": "gravity_collapse",
+  "tube": {
+    "height_m": 2.0,
+    "circumference_m": 1.0,
+    "circumferential_points": 12,
+    "axial_points": 16,
+    "attachment": "base",
+    "legacy_contact_clearance_m": 0.001
+  },
+  "material": {
+    "surface_density_kg_m2": 0.09,
+    "circumferential_stiffness_n_m": 1000.0,
+    "axial_stiffness_n_m": 1000.0,
+    "shear_stiffness_n_m": 100.0,
+    "bending_rigidity_n_m": 0.0001,
+    "damping_rate_per_s": 0.5,
+    "solver_iterations": 20,
+    "solver_tolerance_m": 0.000001,
+    "bending_reference": "flat"
+  },
+  "run": {
+    "dt_s": 0.001,
+    "steps": 300,
+    "initial_radial_strain": 0.0,
+    "gravity_m_s2": [0.0, -9.81, 0.0]
+  }
+}

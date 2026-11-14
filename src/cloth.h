@@ -10,6 +10,7 @@
 #include "clothMesh.h"
 #include "collision/collisionObject.h"
 #include "spring.h"
+#include "FabricMechanics.h"
 
 using namespace CGL;
 using namespace std;
@@ -17,7 +18,9 @@ using namespace std;
 enum e_orientation { HORIZONTAL = 0, VERTICAL = 1 };
 
 struct ClothParameters {
-  ClothParameters() {}
+  ClothParameters() : enable_structural_constraints(true),
+    enable_shearing_constraints(true), enable_bending_constraints(true),
+    damping(0.2), density(0.09), ks(1800.0) {}
   ClothParameters(bool enable_structural_constraints,
                   bool enable_shearing_constraints,
                   bool enable_bending_constraints, double damping,
@@ -39,6 +42,8 @@ struct ClothParameters {
   // Mass-spring parameters
   double density;
   double ks;
+  bool use_fabric_mechanics = false;
+  FabricMaterial material;
 };
 
 struct Cloth {
@@ -85,7 +90,11 @@ struct Cloth {
   vector<PointMass> point_masses;
   vector<vector<int>> pinned;
   vector<Spring> springs;
-  ClothMesh *clothMesh;
+  ClothMesh *clothMesh = nullptr;
+  FabricMechanics fabric_mechanics;
+  SurfaceContact surface_contact;
+  bool surface_contact_initialized = false;
+  bool fabric_reference_initialized = false;
 
   // Spatial hashing
   unordered_map<float, vector<PointMass *> *> map;

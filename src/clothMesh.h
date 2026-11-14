@@ -45,7 +45,18 @@ public:
 
 class ClothMesh {
 public:
-  ~ClothMesh() {}
+  ~ClothMesh() {
+    for (Triangle *triangle : triangles) {
+      Halfedge *h = triangle->halfedge;
+      for (int i = 0; i < 3; ++i) {
+        Halfedge *next = h->next;
+        delete h->edge;
+        delete h;
+        h = next;
+      }
+      delete triangle;
+    }
+  }
 
   vector<Triangle *> triangles;
 }; // struct ClothMesh

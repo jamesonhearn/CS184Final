@@ -166,6 +166,7 @@ ClothSimulator::ClothSimulator(std::string project_root, Screen *screen)
 }
 
 ClothSimulator::~ClothSimulator() {
+  simulation_worker.reset();
   for (auto shader : shaders) {
     shader.nanogui_shader->free();
   }
@@ -182,16 +183,29 @@ ClothSimulator::~ClothSimulator() {
 
 void ClothSimulator::loadCloth(Cloth *cloth) { this->cloth = cloth; }
 
-void ClothSimulator::loadClothParameters(ClothParameters *cp) { this->cp = cp; }
+void ClothSimulator::loadClothParameters(ClothParameters *cp) {
+  this->cp = cp;
+  if (cp->use_fabric_mechanics) simulation_steps=1;
+}
 
 void ClothSimulator::loadCollisionObjects(vector<CollisionObject *> *objects) { this->collision_objects = objects; }
+
+void ClothSimulator::loadVerificationScene(const TubeScene &scene) {
+  verification_scene = scene;
+  has_verification_scene = true;
+  gravity = scene.gravity;
+  cout << "[VisualVerification] " << scene.scenario << ", dt_s=" << scene.dt_s
+       << ", uncalibrated textile; playback extends beyond regression duration."
+       << " P: play/pause, N: advance one frame, R: reset." << endl;
+}
 
 /**
  * Initializes the cloth simulation and spawns a new thread to separate
  * rendering from simulation.
  */
 void ClothSimulator::init() {
-
+  simulation_worker.reset(new SimulationWorker(*cloth,
+      has_verification_scene ? verification_scene.ground : GroundSettings{}));
   // Initialize GUI
   screen->setSize(default_window_size);
   initGUI(screen);
@@ -241,22 +255,28 @@ bool ClothSimulator::isAlive() { return is_alive; }
 void ClothSimulator::drawContents() {
   glEnable(GL_DEPTH_TEST);
 
-  if (!is_paused) {
-    vector<Vector3D> external_accelerations = {gravity};
-
-    for (int i = 0; i < simulation_steps; i++) {
-      cloth->simulate(frames_per_sec, simulation_steps, cp, external_accelerations, collision_objects);
+  try {
+    SimulationSnapshot snapshot;
+    if (simulation_worker->poll(snapshot)) {
+      snapshot.apply(*cloth);
+      if (++diagnostics_log_counter>=90) {
+        cout << "[Diagnostics] time_s=" << snapshot.metrics.time_seconds
+             << ", max_strain=" << snapshot.metrics.strain.max_directional_strain
+             << ", area_ratio=" << snapshot.metrics.strain.area_ratio
+             << ", ccd_hits=" << snapshot.metrics.contact.ccd_hits << endl;
+        diagnostics_log_counter=0;
+      }
     }
-
-    diagnostics_log_counter++;
-    if (diagnostics_log_counter >= 90) {
-      Cloth::GeometryDiagnostics diagnostics = cloth->compute_geometry_diagnostics();
-      cout << "[Diagnostics] min_spring_length=" << diagnostics.min_spring_length
-           << ", min_triangle_area=" << diagnostics.min_triangle_area
-           << ", degenerate_triangles=" << diagnostics.degenerate_triangle_count
-           << ", nonfinite_points=" << diagnostics.nonfinite_point_count << endl;
-      diagnostics_log_counter = 0;
+    if ((!is_paused || single_updates_requested>0) && !simulation_worker->busy()) {
+      const double dt = has_verification_scene ? verification_scene.dt_s :
+                        1.0 / frames_per_sec / simulation_steps;
+      if (simulation_worker->start_update(*cp,dt,gravity,*collision_objects,simulation_steps,
+                                          has_verification_scene ? 1 : simulation_steps) &&
+          single_updates_requested>0) --single_updates_requested;
     }
+  } catch (const std::exception &error) {
+    is_paused=true; single_updates_requested=0;
+    cerr << "[SimulationFailure] " << error.what() << "; paused. R resets." << endl;
   }
 
   // Bind the active shader
@@ -316,9 +336,30 @@ void ClothSimulator::drawContents() {
   for (CollisionObject *co : *collision_objects) {
     co->render(shader);
   }
+  if (has_verification_scene && verification_scene.ground.enabled) {
+    Plane floor(Vector3D(0, verification_scene.ground.height_m, 0),
+                Vector3D(0, 1, 0), verification_scene.ground.friction);
+    floor.render(shader);
+  }
 }
 
 void ClothSimulator::drawWireframe(GLShader &shader) {
+  if (cp->use_fabric_mechanics) {
+    MatrixXf positions(4,cloth->clothMesh->triangles.size()*6);
+    int column=0;
+    for (const auto *triangle:cloth->clothMesh->triangles) {
+      const PointMass *points[]={triangle->pm1,triangle->pm2,triangle->pm3};
+      for (int i=0;i<3;++i) {
+        const auto &a=points[i]->position;
+        const auto &b=points[(i+1)%3]->position;
+        positions.col(column++) << a.x,a.y,a.z,1.0;
+        positions.col(column++) << b.x,b.y,b.z,1.0;
+      }
+    }
+    shader.uploadAttrib("in_position",positions,false);
+    shader.drawArray(GL_LINES,0,column);
+    return;
+  }
   int num_springs = 0;
   for (const Spring &s : cloth->springs) {
     if ((s.spring_type == STRUCTURAL && cp->enable_structural_constraints) ||
@@ -585,6 +626,9 @@ bool ClothSimulator::keyCallbackEvent(int key, int scancode, int action,
     case 'r':
     case 'R':
       cloth->reset();
+      if (has_verification_scene) verification_scene.perturb(*cloth);
+      simulation_worker->request_reset(*cloth);
+      single_updates_requested=0;
       break;
     case ' ':
       resetCamera();
@@ -592,13 +636,13 @@ bool ClothSimulator::keyCallbackEvent(int key, int scancode, int action,
     case 'p':
     case 'P':
       is_paused = !is_paused;
+      if (is_paused) simulation_worker->stop_after_step();
+      else single_updates_requested=0;
       break;
     case 'n':
     case 'N':
       if (is_paused) {
-        is_paused = false;
-        drawContents();
-        is_paused = true;
+        ++single_updates_requested;
       }
       break;
     }
@@ -633,7 +677,7 @@ void ClothSimulator::initGUI(Screen *screen) {
 
   // Spring types
 
-  new Label(window, "Spring types", "sans-bold");
+  new Label(window, cp->use_fabric_mechanics ? "Material constraints" : "Spring types", "sans-bold");
 
   {
     Button *b = new Button(window, "structural");
@@ -662,7 +706,36 @@ void ClothSimulator::initGUI(Screen *screen) {
 
   new Label(window, "Parameters", "sans-bold");
 
-  {
+  if (cp->use_fabric_mechanics) {
+    new Label(window, "Fabric (uncalibrated)", "sans-bold");
+    Widget *panel = new Widget(window);
+    GridLayout *layout = new GridLayout(Orientation::Horizontal, 2, Alignment::Middle, 5, 5);
+    panel->setLayout(layout);
+    auto parameter = [panel](const char *label, const char *units,
+                             double &value, double minimum) {
+      new Label(panel, label, "sans-bold");
+      auto *box = new FloatBox<double>(panel);
+      box->setEditable(true);
+      box->setFixedSize(Vector2i(100, 20));
+      box->setValue(value);
+      box->setUnits(units);
+      box->setMinValue(minimum);
+      box->setSpinnable(true);
+      double *target = &value;
+      box->setCallback([target, minimum](double v) {
+        if (std::isfinite(v) && v >= minimum) *target = v;
+      });
+    };
+    parameter("Surface mass", "kg/m^2", cp->material.surface_density_kg_m2, 1e-6);
+    parameter("Circ. stretch", "N/m", cp->material.circumferential_stiffness_n_m, 1e-6);
+    parameter("Axial stretch", "N/m", cp->material.axial_stiffness_n_m, 1e-6);
+    parameter("Shear", "N/m", cp->material.shear_stiffness_n_m, 0.0);
+    parameter("Bending", "N m", cp->material.bending_rigidity_n_m, 0.0);
+    parameter("Decay rate", "1/s", cp->material.damping_rate_per_s, 0.0);
+    parameter("Strain limit", "ratio", cp->material.strain_limit, 0.0);
+    parameter("Contact gap", "m", cp->material.contact.distance_m, 1e-5);
+    parameter("Friction", "", cp->material.contact.friction, 0.0);
+  } else {
     Widget *panel = new Widget(window);
     GridLayout *layout =
         new GridLayout(Orientation::Horizontal, 2, Alignment::Middle, 5, 5);
@@ -714,9 +787,10 @@ void ClothSimulator::initGUI(Screen *screen) {
     fsec->setFontSize(14);
     fsec->setValue(frames_per_sec);
     fsec->setSpinnable(true);
+    fsec->setMinValue(1);
     fsec->setCallback([this](int value) { frames_per_sec = value; });
 
-    new Label(panel, "steps/frame :", "sans-bold");
+    new Label(panel, "steps/update :", "sans-bold");
 
     IntBox<int> *num_steps = new IntBox<int>(panel);
     num_steps->setEditable(true);
@@ -724,12 +798,13 @@ void ClothSimulator::initGUI(Screen *screen) {
     num_steps->setFontSize(14);
     num_steps->setValue(simulation_steps);
     num_steps->setSpinnable(true);
-    num_steps->setMinValue(0);
+    num_steps->setMinValue(1);
     num_steps->setCallback([this](int value) { simulation_steps = value; });
   }
 
   // Damping slider and textbox
 
+  if (!cp->use_fabric_mechanics) {
   new Label(window, "Damping", "sans-bold");
 
   {
@@ -754,6 +829,7 @@ void ClothSimulator::initGUI(Screen *screen) {
       cp->damping = (double)value;
       // cout << "Final slider value: " << (int)(value * 100) << endl;
     });
+  }
   }
 
   // Gravity

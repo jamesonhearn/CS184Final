@@ -17,6 +17,7 @@
 #include "collision/sphere.h"
 #include "cloth.h"
 #include "clothSimulator.h"
+#include "TubeScene.h"
 #include "json.hpp"
 #include "misc/file_utils.h"
 
@@ -38,6 +39,8 @@ const unordered_set<string> VALID_KEYS = {SPHERE, PLANE, CLOTH};
 ClothSimulator *app = nullptr;
 GLFWwindow *window = nullptr;
 Screen *screen = nullptr;
+bool verification_scene_loaded = false;
+TubeScene verification_scene;
 
 void error_callback(int error, const char* description) {
   puts(description);
@@ -164,6 +167,11 @@ bool loadObjectsFromFile(string filename, Cloth *cloth, ClothParameters *cp, vec
   }
   json j;
   i >> j;
+  if (j.find("scenario") != j.end()) {
+    verification_scene = TubeScene::load(j, *cloth, *cp);
+    verification_scene_loaded = true;
+    return true;
+  }
 
   // Loop over objects in scene
   for (json::iterator it = j.begin(); it != j.end(); ++it) {
@@ -257,6 +265,7 @@ bool loadObjectsFromFile(string filename, Cloth *cloth, ClothParameters *cp, vec
       // Cloth parameters
       bool enable_structural_constraints, enable_shearing_constraints, enable_bending_constraints;
       double damping, density, ks;
+      const bool has_material = object.find("material") != object.end();
 
       auto it_enable_structural = object.find("enable_structural");
       if (it_enable_structural != object.end()) {
@@ -282,6 +291,8 @@ bool loadObjectsFromFile(string filename, Cloth *cloth, ClothParameters *cp, vec
       auto it_damping = object.find("damping");
       if (it_damping != object.end()) {
         damping = *it_damping;
+      } else if (has_material) {
+        damping = 0.0;
       } else {
         incompleteObjectError("cloth", "damping");
       }
@@ -289,6 +300,8 @@ bool loadObjectsFromFile(string filename, Cloth *cloth, ClothParameters *cp, vec
       auto it_density = object.find("density");
       if (it_density != object.end()) {
         density = *it_density;
+      } else if (has_material) {
+        density = 0.09;
       } else {
         incompleteObjectError("cloth", "density");
       }
@@ -296,6 +309,8 @@ bool loadObjectsFromFile(string filename, Cloth *cloth, ClothParameters *cp, vec
       auto it_ks = object.find("ks");
       if (it_ks != object.end()) {
         ks = *it_ks;
+      } else if (has_material) {
+        ks = 0.0;
       } else {
         incompleteObjectError("cloth", "ks");
       }
@@ -306,6 +321,46 @@ bool loadObjectsFromFile(string filename, Cloth *cloth, ClothParameters *cp, vec
       cp->density = density;
       cp->damping = damping;
       cp->ks = ks;
+      cp->use_fabric_mechanics = has_material;
+      if (has_material) {
+        const json material = object["material"];
+        if (!material.is_object()) throw std::invalid_argument("cloth.material must be an object");
+        const unordered_set<string> material_keys = {
+          "surface_density_kg_m2", "circumferential_stiffness_n_m",
+          "axial_stiffness_n_m", "shear_stiffness_n_m", "bending_rigidity_n_m",
+          "damping_rate_per_s", "solver_iterations", "solver_tolerance_m",
+          "bending_reference", "contact", "tension_only_stretch", "strain_limit"
+        };
+        for (auto entry = material.begin(); entry != material.end(); ++entry)
+          if (material_keys.find(entry.key()) == material_keys.end())
+            throw std::invalid_argument("Unknown fabric material property: " + entry.key());
+        FabricMaterial &m = cp->material;
+        m.surface_density_kg_m2 = material.value("surface_density_kg_m2", m.surface_density_kg_m2);
+        m.circumferential_stiffness_n_m = material.value("circumferential_stiffness_n_m", m.circumferential_stiffness_n_m);
+        m.axial_stiffness_n_m = material.value("axial_stiffness_n_m", m.axial_stiffness_n_m);
+        m.shear_stiffness_n_m = material.value("shear_stiffness_n_m", m.shear_stiffness_n_m);
+        m.bending_rigidity_n_m = material.value("bending_rigidity_n_m", m.bending_rigidity_n_m);
+        m.damping_rate_per_s = material.value("damping_rate_per_s", m.damping_rate_per_s);
+        m.solver_iterations = material.value("solver_iterations", m.solver_iterations);
+        m.solver_tolerance = material.value("solver_tolerance_m", m.solver_tolerance);
+        m.tension_only_stretch = material.value("tension_only_stretch",m.tension_only_stretch);
+        m.strain_limit = material.value("strain_limit",m.strain_limit);
+        const string reference = material.value("bending_reference", string("flat"));
+        if (reference != "flat" && reference != "initial")
+          throw std::invalid_argument("bending_reference must be flat or initial");
+        m.flat_bending_reference = reference == "flat";
+        if (material.find("contact") != material.end()) {
+          const auto &c=material.at("contact");
+          m.contact.enabled=c.value("enabled",true);
+          m.contact.distance_m=c.value("distance_m",m.contact.distance_m);
+          m.contact.friction=c.value("friction",m.contact.friction);
+          m.contact.tolerance_m=c.value("tolerance_m",m.contact.tolerance_m);
+          m.contact.iterations=c.value("iterations",m.contact.iterations);
+        }
+        m.validate();
+        cout << "[Fabric] Assumed, uncalibrated textile; legacy ks/density/damping ignored."
+             << " Surface contact parameters are uncalibrated." << endl;
+      }
     } else if (key == SPHERE) {
       Vector3D origin;
       double radius, friction;
@@ -485,14 +540,19 @@ int main(int argc, char **argv) {
   createGLContexts();
 
   // Initialize the Cloth object
-  cloth.buildGrid();
-  cloth.buildClothMesh();
+  if (verification_scene_loaded) {
+    verification_scene.initialize(cloth);
+  } else {
+    cloth.buildGrid();
+    cloth.buildClothMesh();
+  }
 
   // Initialize the ClothSimulator object
   app = new ClothSimulator(project_root, screen);
   app->loadCloth(&cloth);
   app->loadClothParameters(&cp);
   app->loadCollisionObjects(&objects);
+  if (verification_scene_loaded) app->loadVerificationScene(verification_scene);
   app->init();
 
   // Call this after all the widgets have been defined
@@ -523,5 +583,6 @@ int main(int argc, char **argv) {
     }
   }
 
+  delete app;
   return 0;
 }
