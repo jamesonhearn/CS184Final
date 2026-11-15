@@ -5,6 +5,31 @@ This prototype evaluates the Apache-2.0 C-IPC implementation at revision
 or certify a calibrated fabric. All generated/dependency files live under ignored
 `out/cipc/`. No pressure or fan systems are used.
 
+## Product-scale geometry
+
+Profiles `profiles/ten-foot-open.json` and `profiles/ten-foot-restricted.json`
+use documented nominal 3.048 m height and 0.3048 m diameter (10 ft by 12 in).
+The open tube is a simplified Vertitube comparison. The restricted tube has an
+assumed 0.25 outlet-area ratio (0.1524 m outlet diameter) and an assumed 0.1524 m
+conical shoulder height. Neither outlet construction is a measured specification
+of the cited commercial product. No arms, cuff reinforcement, seams or blower
+housing are added; the base ring represents the cuff attachment.
+
+Generate geometry without C-IPC execution:
+`wsl -d Ubuntu -- python3 tools/cipc-validation/tube.py --upstream out/cipc/upstream --output out/cipc/geometry-open --profile tools/cipc-validation/profiles/ten-foot-open.json --geometry-only`
+Use the restricted profile and a fresh output directory for the other variant.
+Then run `wsl -d Ubuntu -- python3 tools/cipc-validation/visualize.py out/cipc/geometry-open`.
+Open the resulting `playback.html`; this is a static geometry preview, not a
+simulation. Both previews have been generated locally.
+
+To run physics, pass the same `--profile` to the existing simulation command
+without `--geometry-only`. Existing material assumptions are unchanged.
+At 20 by 60, each profile has 1200 vertices, 2360 outward-wound triangles and
+exactly two open boundary loops. The nominal circumference is 0.957557 m;
+polygon circumference is 0.953624 m (reported, not silently rescaled). Restricted
+outlet polygon area is exactly one quarter of base polygon area. OBJ files and
+metadata are in ignored output folders; versioned profiles reproduce them.
+
 ## Build (WSL Ubuntu)
 
 Prerequisites: build-essential, cmake, ninja-build, python3-dev, python3-venv,
@@ -25,9 +50,47 @@ reproducible distribution. AVX2/FMA CPU support is required by upstream flags.
 
 ## Run
 
+### Current cloth comparison
+
+The default mode is now `--mode strain-limited`: membrane Young's modulus is
+0.01 times the 3 MPa reference value (30 kPa), while the bending multiplier is
+counter-scaled from 0.1 to 10 to keep bending rigidity unchanged. An
+extension-only barrier uses coefficient 1e3 and an assumed upper stretch 1.06;
+there is no compression lower bound. This follows the strategy and multiplier
+pattern in upstream `Projects/FEMShell/11_membrane_locking.py`, not a measured
+nylon dataset. See the C-IPC paper introduction and supplement Section 2:
+https://ipc-sim.github.io/C-IPC/file/paper_small.pdf and
+https://ipc-sim.github.io/C-IPC/file/supp.pdf.
+
+The current default geometry is 20 by 60, with zero hinge rest curvature, a
+fixed base cuff and fixed floor. A smooth centerline bend is applied after
+reference initialization. The previous abrupt free-vertex rotation was not
+feasible under extension limiting and has been removed. Use a fresh output
+directory for each run; existing recorded frames are rejected to prevent mixing.
+
+Matched two-second runs completed with 61 frames each:
+
+| Mode | Mean vertex height drop | Final maximum tube height |
+| --- | --- | --- |
+| baseline (no strain limit) | 0.012715 m | 1.935924 m |
+| strain-limited (reduced membrane) | 0.936167 m | 0.222517 m |
+
+Both final frames were finite and the cuff/floor displacement was zero at OBJ
+precision. Bending, mass, geometry, timestep, initial bend and contact settings
+were matched. Membrane stiffness and extension limiting differ intentionally;
+these results support the locking-treatment approach but do not establish an
+equivalent calibrated material or mesh/timestep convergence.
+
+Open `out/cipc/strain-limited-smooth/playback.html` for the falling cloth variant
+and `out/cipc/baseline-smooth/playback.html` for the matched baseline. To reproduce,
+use the command below with a fresh output path and `--mode strain-limited` or
+`--mode baseline`. `--extension-limit` exposes the assumed stretch limit.
+
+### Historical prototype
+
 `wsl -d Ubuntu -- /mnt/c/Users/Jameson/source/repos/CS184Final/out/cipc/venv/bin/python /mnt/c/Users/Jameson/source/repos/CS184Final/tools/cipc-validation/tube.py --upstream /mnt/c/Users/Jameson/source/repos/CS184Final/out/cipc/upstream --output /mnt/c/Users/Jameson/source/repos/CS184Final/out/cipc/tube --frames 60`
 
-The specimen is a 2 m high, 1 m circumference, 12-by-20 open tube with the base
+The original prototype specimen was a 2 m high, 1 m circumference, 12-by-20 open tube with the base
 ring fixed. It starts leaning 1 degree, has no floor, and uses earth gravity.
 Surface density is assumed 0.083 kg/m². The volumetric density is derived from
 an assumed 0.2 mm thickness; Young's modulus 3 MPa, Poisson ratio 0.3 and bending
