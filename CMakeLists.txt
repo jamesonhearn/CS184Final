@@ -9,13 +9,6 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(BUILD_LIBCGL    "Build with libCGL"            ON)
 option(BUILD_DEBUG     "Build with debug settings"    OFF)
 option(BUILD_DOCS      "Build documentation"          OFF)
-option(BUILD_VIEWER    "Build the OpenGL viewer" ON)
-include(CTest)
-
-if(NOT BUILD_VIEWER)
-  add_subdirectory(src)
-  return()
-endif()
 
 if (BUILD_DEBUG)
   set(CMAKE_BUILD_TYPE Debug)

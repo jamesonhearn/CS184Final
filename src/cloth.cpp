@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "cloth.h"
+#include "collision/plane.h"
+#include "collision/sphere.h"
 
 using namespace std;
 
@@ -52,19 +54,13 @@ void Cloth::add_force_to_all_point_masses(const Vector3D &force) {
 
 void Cloth::buildGrid() {
   // TODO (Part 1): Build a grid of masses and springs.
-  delete clothMesh;
-  clothMesh = nullptr;
-  fabric_reference_initialized = false;
-  surface_contact_initialized = false;
   point_masses.clear();
   springs.clear();
 
   double width_step = num_width_points > 1 ? width / (num_width_points - 1.0) : 0.0;
   double height_step = num_height_points > 1 ? height / (num_height_points - 1.0) : 0.0;
   const double pi = 3.14159265358979323846;
-  // Match the polygon's perimeter to the reference fabric width.
-  double tube_radius = (wrap_width && width > 0.0 && num_width_points > 2) ?
-      width / (2.0 * num_width_points * sin(pi / num_width_points)) : 0.0;
+  double tube_radius = (wrap_width && width > 0.0) ? (width / (2.0 * pi)) : 0.0;
 
   for (int y = 0; y < num_height_points; y++) {
     for (int x = 0; x < num_width_points; x++) {
@@ -224,66 +220,6 @@ Cloth::GeometryDiagnostics Cloth::compute_geometry_diagnostics() const {
 void Cloth::simulate(double frames_per_sec, double simulation_steps, ClothParameters *cp,
                      vector<Vector3D> external_accelerations,
                      vector<CollisionObject *> *collision_objects) {
-  if (!std::isfinite(frames_per_sec) || !std::isfinite(simulation_steps) ||
-      frames_per_sec <= 0 || simulation_steps <= 0) {
-    throw std::invalid_argument("Simulation rate and substep count must be positive");
-  }
-  if (cp->use_fabric_mechanics) {
-    cp->material.validate();
-    if (!fabric_reference_initialized) {
-      if (!clothMesh) throw std::runtime_error("Fabric requires a triangle mesh");
-      fabric_mechanics.initialize(point_masses, clothMesh->triangles, width, height);
-      fabric_reference_initialized = true;
-    }
-    const double dt = 1.0 / frames_per_sec / simulation_steps;
-    if (!surface_contact_initialized) {
-      surface_contact.initialize(point_masses,clothMesh->triangles);
-      surface_contact_initialized = true;
-    }
-    surface_contact.begin_step();
-    const double retention = std::exp(-cp->material.damping_rate_per_s * dt);
-    vector<Vector3D> previous;
-    previous.reserve(point_masses.size());
-    clear_forces();
-    for (size_t i = 0; i < point_masses.size(); ++i) {
-      PointMass &pm = point_masses[i];
-      previous.push_back(pm.position);
-      const double vertex_mass = fabric_mechanics.mass(i, cp->material);
-      for (const Vector3D &a : external_accelerations) pm.forces += a * vertex_mass;
-      if (pm.pinned) {
-        fabric_mechanics.velocities[i] = Vector3D(0, 0, 0);
-        continue;
-      }
-      fabric_mechanics.velocities[i] = fabric_mechanics.velocities[i] * retention +
-                                      (pm.forces / vertex_mass) * dt;
-      pm.last_position = pm.position;
-      pm.position += fabric_mechanics.velocities[i] * dt;
-    }
-    vector<double> inverse_mass;
-    for (size_t i=0;i<point_masses.size();++i)
-      inverse_mass.push_back(point_masses[i].pinned ? 0.0 : 1.0/fabric_mechanics.mass(i,cp->material));
-    fabric_mechanics.solve(point_masses, cp->material, dt,
-                          cp->enable_structural_constraints,
-                          cp->enable_shearing_constraints,
-                          cp->enable_bending_constraints, &surface_contact, &previous);
-    if (collision_objects && !collision_objects->empty()) {
-      vector<Vector3D> before_external;
-      for (const auto &pm:point_masses) before_external.push_back(pm.position);
-      for (PointMass &pm:point_masses) if (!pm.pinned)
-        for (CollisionObject *object:*collision_objects) object->collide(pm);
-      ContactSettings final_contact=cp->material.contact;
-      final_contact.friction=0;
-      surface_contact.resolve(point_masses,before_external,inverse_mass,final_contact);
-    }
-    surface_contact.finish_step(point_masses,cp->material.contact);
-    for (size_t i = 0; i < point_masses.size(); ++i) {
-      PointMass &pm = point_masses[i];
-      if (pm.pinned) pm.position = previous[i];
-      fabric_mechanics.velocities[i] = (pm.position - previous[i]) / dt;
-      pm.last_position = previous[i];
-    }
-    return;
-  }
   double mass = width * height * cp->density / num_width_points / num_height_points;
   double delta_t = 1.0f / frames_per_sec / simulation_steps;
 
@@ -454,8 +390,6 @@ float Cloth::hash_position(Vector3D pos) {
 ///////////////////////////////////////////////////////
 
 void Cloth::reset() {
-  surface_contact.begin_step();
-  fabric_mechanics.reset();
   PointMass *pm = &point_masses[0];
   for (int i = 0; i < point_masses.size(); i++) {
     pm->position = pm->start_position;
@@ -465,23 +399,10 @@ void Cloth::reset() {
 }
 
 void Cloth::buildClothMesh() {
-  surface_contact_initialized = false;
-  delete this->clothMesh;
-  this->clothMesh = nullptr;
-  fabric_reference_initialized = false;
   if (point_masses.size() == 0) return;
 
   ClothMesh *clothMesh = new ClothMesh();
   vector<Triangle *> triangles;
-  vector<double> reference_u(num_width_points+1,0);
-  if (wrap_width) {
-    for (int x=0;x<num_width_points;++x)
-      reference_u[x+1]=reference_u[x]+
-          (point_masses[(x+1)%num_width_points].start_position-point_masses[x].start_position).norm();
-    const double perimeter=reference_u.back();
-    if (!(perimeter>0)) throw std::invalid_argument("Tube reference perimeter must be positive");
-    for (double &u:reference_u) u/=perimeter;
-  }
 
   // Create vector of triangles
   int quads_per_row = wrap_width ? num_width_points : num_width_points - 1;
@@ -514,18 +435,18 @@ void Cloth::buildClothMesh() {
        *                      *
        */
 
-      double u_min;
-      double u_max;
+      float u_min;
+      float u_max;
       if (wrap_width) {
-        u_min = reference_u[x];
-        u_max = reference_u[x+1];
+        u_min = static_cast<float>(x) / num_width_points;
+        u_max = static_cast<float>(x + 1) / num_width_points;
       } else {
-        u_min = static_cast<double>(x) / (num_width_points - 1);
-        u_max = static_cast<double>(x + 1) / (num_width_points - 1);
+        u_min = static_cast<float>(x) / (num_width_points - 1);
+        u_max = static_cast<float>(x + 1) / (num_width_points - 1);
       }
-      double v_min = y;
+      float v_min = y;
       v_min /= num_height_points - 1;
-      double v_max = y + 1;
+      float v_max = y + 1;
       v_max /= num_height_points - 1;
 
       Vector3D uv_A = Vector3D(u_min, v_min, 0);
