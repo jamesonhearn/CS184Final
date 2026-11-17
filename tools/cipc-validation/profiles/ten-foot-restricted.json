@@ -3,12 +3,13 @@
   "height_m": 3.048,
   "diameter_m": 0.3048,
   "outlet_area_ratio": 0.25,
-  "taper_height_m": 0.1524,
+  "taper_height_m": 0.0,
+  "outlet_shape": "flat_cap",
   "provenance": {
     "height_and_diameter": "Kleen-Rite listing, 10 ft H x 12 in D; SI conversions",
     "product_source": "https://kleen-ritecorp.com/p-40250-10-foot-inflatable-nylon-silk-yellow-air-dancer-with-fan-blower.aspx",
     "outlet_area_ratio": "Patent-inspired assumed comparison (quarter torso area), not commercial outlet measurement",
-    "taper_height": "Assumed half torso diameter; not sourced",
-    "construction": "Conical fabric shoulder and open outlet; no arms, detailed head, seams, reinforcement or blower housing"
+    "top_shape": "Flat fabric annulus selected as a modeling approximation; not a measured commercial construction",
+    "construction": "Horizontal fabric cap with central open outlet; no arms, detailed head, seams, reinforcement or blower housing"
   }
 }

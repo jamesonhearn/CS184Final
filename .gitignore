@@ -20,6 +20,9 @@ __pycache__/
 
 # Local/private docs and scratch artifacts
 docs/
+!/docs/
+/docs/*
+!/docs/CIPC-DESIGN.md
 notes/
 scratch/
 *.local.md
@@ -27,3 +30,4 @@ scratch/
 # Local editor/session state
 .vscode/
 .copilot/
+/.github/copilot-instructions.md
