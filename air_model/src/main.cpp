@@ -8,6 +8,8 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iomanip>
+#include <stdexcept>
 #include <string>
 
 namespace {
@@ -32,15 +34,22 @@ void run(const Scenario& sc, const AirParams& params) {
   AirChamber air(params, sc.volume(0.0));
 
   const std::string path = "output/" + sc.name + ".csv";
-  std::ofstream csv(path);
-  csv << "t,V,A_out,p_gauge,mdot_in,mdot_out,mass,mass_error\n";
+  std::ofstream csv;
+  csv.exceptions(std::ios::failbit | std::ios::badbit);
+  csv.open(path);
+  csv << std::setprecision(17);
+  csv << "t,V,A_out,p_gauge,mdot_in,mdot_out,mass,mass_error,step_mass_in,step_mass_out\n";
 
   double max_error = 0.0;
   AirOutput o;
   auto writeRow = [&](double t, double V) {
+    if (!std::isfinite(o.p_gauge) || !std::isfinite(air.mass()) || air.mass() <= 0.0 ||
+        std::abs(air.massBalanceError()) > 1e-9) {
+      throw std::runtime_error(sc.name + ": invalid air state or mass balance");
+    }
     csv << t << ',' << V << ',' << air.params().A_out << ',' << o.p_gauge << ','
         << o.mdot_in << ',' << o.mdot_out << ',' << air.mass() << ','
-        << air.massBalanceError() << '\n';
+        << air.massBalanceError() << ',' << o.mass_in << ',' << o.mass_out << '\n';
     max_error = std::max(max_error, std::abs(air.massBalanceError()));
   };
 
@@ -51,12 +60,13 @@ void run(const Scenario& sc, const AirParams& params) {
 
   const int steps = static_cast<int>(DURATION / DT);
   for (int k = 0; k < steps; ++k) {
-    const double t = k * DT;
+    const double t = (k + 1) * DT;
     const double V = sc.volume(t);
     air.setOutletArea(sc.outletArea(t));
     o = air.step(V, DT);
-    writeRow(t + DT, V);  // state at the end of the step
+    writeRow(t, V);
   }
+  csv.close();
 
   std::printf("%-18s final p_gauge = %8.2f Pa | in = %.4f kg/s | out = %.4f kg/s"
               " | max |mass error| = %.2e kg  -> %s\n",
@@ -66,7 +76,7 @@ void run(const Scenario& sc, const AirParams& params) {
 
 }  // namespace
 
-int main() {
+int runScenarios() {
   std::filesystem::create_directories("output");
 
   AirParams params;  // defaults from air_chamber.h
@@ -84,7 +94,7 @@ int main() {
        [A0](double) { return A0; }},
 
       // outlet reduced to 10% at t = 1.5 s (kink near the top),
-      // pressure must stay below p_fan_max
+      // At fixed volume the new equilibrium approaches fan shutoff pressure.
       {"blocked_outlet",
        [](double) { return V0; },
        [A0](double t) { return t < 1.5 ? A0 : 0.1 * A0; }},
@@ -93,4 +103,13 @@ int main() {
   std::printf("Tube volume V0 = %.4f m^3, rho_atm = %.4f kg/m^3\n\n", V0, params.rhoAtm());
   for (const auto& sc : scenarios) run(sc, params);
   return 0;
+}
+
+int main() {
+  try {
+    return runScenarios();
+  } catch (const std::exception& error) {
+    std::fprintf(stderr, "air scenarios failed: %s\n", error.what());
+    return 1;
+  }
 }
