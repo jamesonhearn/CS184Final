@@ -21,6 +21,9 @@ target_include_directories(air_chamber PUBLIC include)
 add_executable(air_test src/main.cpp)
 target_link_libraries(air_test PRIVATE air_chamber)
 
+add_executable(geometry_test src/geometry_test.cpp src/tube_geometry.cpp)
+target_include_directories(geometry_test PRIVATE include ${PROJECT_SOURCE_DIR}/../CGL/include)  # CGL::Vector3D
+
 include(CTest)
 if(BUILD_TESTING)
   add_executable(air_checks tests/air_checks.cpp)
@@ -29,9 +32,10 @@ if(BUILD_TESTING)
   add_test(NAME air_boundaries COMMAND air_checks boundaries)
   add_test(NAME air_acceptance COMMAND air_checks acceptance)
   add_test(NAME air_scenarios COMMAND air_test)
+  add_test(NAME tube_geometry COMMAND geometry_test)
 endif()
 
-foreach(target air_chamber air_test air_checks)
+foreach(target air_chamber air_test air_checks geometry_test)
   if(TARGET ${target})
     if(MSVC)
       target_compile_options(${target} PRIVATE /W4)

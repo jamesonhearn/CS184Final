@@ -1,8 +1,9 @@
-# Task 2: air model (single chamber)
+# Air model (single chamber) and tube geometry
 
 Standalone C++ model of the air inside the tube, seen as one chamber with a uniform
-pressure. In the tests the tube volume is prescribed. Later, Task 3 will compute it
-from the cloth mesh and call `AirChamber::step()` at every cloth step.
+pressure (Task 2). In the air tests the tube volume is prescribed. The tube geometry
+(Task 3) computes that volume from the cloth mesh and turns the pressure into forces
+on the fabric vertices.
 
 ## Files
 
@@ -11,6 +12,9 @@ include/air_chamber.h   interface (AirParams, AirOutput, AirChamber)
 src/air_chamber.cpp     physics
 src/main.cpp            test scenarios, writes output/<scenario>.csv
 tests/air_checks.cpp     solver, boundary, and physical acceptance checks
+include/tube_geometry.h   tubeVolume, addPressureForces (Task 3)
+src/tube_geometry.cpp     geometry
+src/geometry_test.cpp     geometry tests on a meshed cylinder
 ```
 
 ## Build and run
@@ -131,6 +135,37 @@ The table must increase pressure strictly, have nonincreasing nonnegative flow,
 start at zero pressure and finish at zero flow. It overrides the two analytic
 fan maxima and is interpolated linearly. Nonmonotone/stall branches need a
 different source model and are rejected, not silently sorted.
+
+## Tube geometry (Task 3)
+
+The mesh is given by vertex positions `x` and triangles `tris` (3 vertex indices each,
+ordered so that the normal points out of the tube). `bottomRing` and `topRing` list the
+indices of the boundary vertices, in the same rotational order as the fabric. Only `x`
+changes over time. `geometry_test` uses `CGL::Vector3D` from `../CGL/include`.
+
+- **Volume.** The open tube is closed by two virtual caps, each a fan of triangles around
+  the ring center (the bottom one is traversed backwards so that its normal points down).
+  Each triangle of the closed surface forms a tetrahedron with the origin, of signed volume
+  `x0 . (x1 x x2) / 6`. The sum is the enclosed volume, whatever the origin.
+- **Forces.** Each fabric triangle receives `F = p_gauge * area * normal
+  = p_gauge / 2 * (x1 - x0) x (x2 - x0)`, split equally between its 3 vertices.
+  Caps are virtual and receive no force. At interior vertices `f_i = p_gauge * dV/dx_i`.
+
+```cpp
+// every cloth step (forces reset to zero before)
+double V = tubeVolume(x, tris, bottomRing, topRing);
+AirOutput o = air.step(V, dt);
+addPressureForces(x, tris, o.p_gauge, forces);
+```
+
+Test results (cylinder, 20 rings of 32 vertices, r = 0.15 m, h = 5 m):
+
+- Volume equals the 32-sided prism volume, unchanged by a rigid motion, halved by a
+  0.5 scaling along x.
+- Interior forces are radial and outward; their axial resultant is zero, and with the caps
+  added the total force is zero.
+- `sum |f| / (p_gauge * lateral area) = cos(pi / 32) = 0.995` (faceted cylinder).
+- Finite-difference check of `f_i = p_gauge * dV/dx_i` to 1e-13.
 
 ## Placeholders
 
