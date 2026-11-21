@@ -44,11 +44,11 @@ flowchart TD
 
 | Component | Current status | What remains |
 |---|---|---|
-| C-IPC mechanics/contact | Working WSL driver | Extension/contact/convergence diagnostics and refinement checks |
-| Tube mesh and cuff/floor boundaries | Implemented for simple and profiled tubes | Stable region IDs, inlet/outlet definitions, and validation of deformed channel geometry |
-| Material configuration | Compliant membrane plus extension-only limiting | Material measurements and calibration |
+| C-IPC mechanics/contact | Working WSL driver; coupon and short-time gravity/contact checks | Longer folded-tube behavior and contact-rich tube refinement |
+| Tube mesh and cuff/floor boundaries | Profiled tubes with inlet/outlet indices and reference physical masks | Validation of deformed air-channel geometry |
+| Material configuration | Executable fabric/Cros elastic references plus legacy modes | Broader sensitivity studies; optional specimen calibration |
 | Air-channel geometry | Planned | Cell volumes, passages, outlet area, and handling of collapsed folds |
-| Air and blower model | Not implemented | Mass conservation, pressure state, flow resistance, inlet/outlet conditions |
+| Air and blower model | Standalone single chamber implemented and tested | Mesh/WSL integration, intercell restrictions, momentum, physical source inputs |
 | Pressure/load assembly | Not implemented | Convert pressure and any separately modeled aerodynamic loads into consistent nodal forces |
 | Coupling coordinator | Existing driver advances cloth only | Air-state update, force replacement, solver advance, failure handling, and coupling sensitivity |
 | Recorded playback | Implemented | Add pressure/flow overlays, plots, comparison runs, and metadata |
@@ -57,7 +57,7 @@ flowchart TD
 Current entry points: [tube.py](../tools/cipc-validation/tube.py),
 [geometry.py](../tools/cipc-validation/geometry.py), and
 [visualize.py](../tools/cipc-validation/visualize.py). See the
-[C-IPC workflow](../tools/cipc-validation/README.md) for setup and run commands.
+[C-IPC workflow](../README.md) for setup and run commands.
 
 ## 2. Detailed coupling components
 
@@ -210,7 +210,7 @@ timesteps and fluid substeps. If strong feedback causes coupling instability,
 use coupling subiterations with rollback of trial air and shell states, or
 implicit coupling. Commit simulation time once per accepted coupled step.
 
-## 3. Implementation order and acceptance gates
+## 3. Implementation order
 
 | Stage | Add | Required evidence |
 |---|---|---|
@@ -267,8 +267,6 @@ available flow or pressure measurements.
 
 - Keep project-specific code outside the upstream solver where possible.
 - Pin C-IPC and document compatibility patches and transitive dependencies.
-- Use the working WSL/Python driver before attempting native MSVC integration.
-- Use HW4 frame playback as an optional renderer.
 - Maintain explicit units, rest geometry, pressure conventions, and run metadata.
 
 ## 6. Work distribution and integration contracts
@@ -306,9 +304,54 @@ and review by the adjacent module owner.
 
 ## 7. Material setup and measurements
 
-Initial material settings are 0.083 kg/m^2 surface density, 0.2 mm effective
+The [reference models](AIR-DANCER-REFERENCE-MODELS.md) define the commercial-scale
+fabric surrogate and Cros 2012 plastic-film reconstruction, including independent
+material quantities, uncertainty cases, and numerical acceptance checks.
+They allow implementation to proceed without new laboratory measurements.
+Named reference profiles and independent material initialization are executable
+through the tube driver. The [setup guide](../README.md#structural-verification)
+provides the backend structural verification command. These are numerical
+verification cases, not physically calibrated material results.
+
+Existing driver defaults are 0.083 kg/m^2 surface density, 0.2 mm effective
 thickness, 30 kPa membrane modulus, and an upper stretch limit of 1.06.
-Calibrate these parameters against specimen measurements.
+Keep these as a named legacy numerical baseline, not calibrated nylon or the
+Cros specimen. A deliberately strain-limited approximation is permissible, but
+must not silently replace either elastic reference.
+
+The explicit v2 woven profiles use C-IPC's coupled isotropic cloth strategy.
+Their base membrane scale is the native cotton template reduced by its
+documented 0.1 factor, with a coupled upper singular-value barrier. This is a
+cotton-shaped light-fabric surrogate, not a commercial-nylon calibration.
+The stiff fabric v1 model remains an elastic control; its nearly upright
+gravity response is not usable-cloth verification.
+
+Do not equate numerical base compliance with the physical tensile curve.
+Report the combined elastic/barrier response, its activation and upper bound,
+and native stiffness adaptation. Barrier stiffness is volumetric (Pa):
+surface stiffness is `kappa_s * t_native` in N/m. Near-bound probes showed that
+varying native thickness also varied the adaptive surface cap despite equal
+initial surface coefficients. The cloth adapter therefore fixes native
+volume normalization to the source 0.318 mm, remapping mass, base elasticity
+and bending. The input reference thickness and physical contact separation
+remain distinct; film elastic initialization is unchanged.
+
+The isotropic approximation has no lower strain barrier. Compressed triangles
+may represent unresolved wrinkles, but extensive mesh shortening is not proof
+of realistic cloth. Track rest-area ratio, axial/hoop material paths, grid
+shear and folds alongside principal stretches. The predeclared weaker
+0.01-factor case lost approximately 25% area on the coarse tube; the native
+0.1-factor case retained approximately 95%. Require refinement, not just
+descent or a visually plausible clip.
+
+Native anisotropy is not a tension-only compression fix. Directional/frame
+probes are recorded, but wrapped material-coordinate mapping is not verified.
+Do not enable the native anisotropic preset for this tube as if it were
+calibrated nylon or independent of its material-plane convention.
+
+All compared modes now forward the actual accepted substep duration to the
+native integrator. Use matched rest/initial geometry and record native time;
+do not compare old legacy playback labels directly with new physical time.
 
 Measure stretch distributions, extension-limiter contributions, and
 barrier-coefficient sensitivity during inflation. Vary membrane stiffness and
@@ -318,14 +361,19 @@ and contact settings fixed.
 In the pinned hinge implementation, initialization stores
 `k = E t^3 / (24 (1 - nu^2))`; bending energy applies its multiplier and geometric
 weights. Use this implementation convention when setting bending stiffness.
+The reference adapter includes the structured-mesh factor-of-three normalization
+identified by its cylindrical bending energy/refinement check; do not infer
+physical bending rigidity from the raw hinge coefficient alone.
 `initialize_OIPC` sets contact activation and offset. Track mass, membrane,
 bending, and contact parameters independently when changing thickness.
 
-The material owner should obtain or plan specimen measurements using appropriate
+If physical specimens become available, obtain measurements using appropriate
 procedures: ASTM D3776 (surface mass), D1777 (thickness), D5035 (directional/bias
 tensile testing as applicable), D1388 (bending, with a method suitable for limp
 fabric), and D737 (permeability with test pressure). Record coating, weave,
 specimen orientation, cuff/seam mass and measurement uncertainty.
+Until then, retain the reference assumptions and report sensitivity rather than
+claiming product-specific material calibration.
 
 ### Upstream implementation references
 

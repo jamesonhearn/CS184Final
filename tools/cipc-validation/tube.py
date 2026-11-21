@@ -1,11 +1,25 @@
 """Base-mounted, open-ended shell experiment using upstream C-IPC, no air model."""
 import argparse
+from dataclasses import replace
 import json
 import math
 import os
 from pathlib import Path
 import sys
-from geometry import generate, write_obj
+from geometry import generate, read_vertices, stretch_range, write_obj
+from material import constitutive_from_profile, exclude_fixed_obstacle_gravity, from_profile, initialize, native_material
+
+
+def bend_vertices(vertices, height, elevation, degrees):
+	if degrees == 0:
+		return list(vertices)
+	curvature = math.radians(degrees) / height
+	result = []
+	for x, y, z in vertices:
+		angle = curvature * (y - elevation)
+		result.append(((1 - math.cos(angle)) / curvature + x * math.cos(angle),
+			elevation + math.sin(angle) / curvature - x * math.sin(angle), z))
+	return result
 
 
 def make_tube(path, columns, rows):
@@ -40,10 +54,77 @@ def main():
 	parser.add_argument("--output", type=Path, required=True)
 	parser.add_argument("--frames", type=int, default=60)
 	parser.add_argument("--columns", type=int, default=20)
-	parser.add_argument("--rows", type=int, default=60)
-	parser.add_argument("--mode", choices=("baseline", "strain-limited"), default="strain-limited")
-	parser.add_argument("--extension-limit", type=float, default=1.06)
+	parser.add_argument("--rows", type=int)
+	parser.add_argument("--mode", choices=("baseline", "strain-limited", "reference"))
+	parser.add_argument("--extension-limit", type=float)
+	parser.add_argument("--strain-barrier-surface-stiffness", type=float)
+	parser.add_argument("--dt", type=float)
+	parser.add_argument("--pn-tolerance", type=float, default=1e-4)
+	parser.add_argument("--surface-density", type=float)
+	parser.add_argument("--membrane-stiffness", type=float)
+	parser.add_argument("--bending-rigidity", type=float)
+	parser.add_argument("--poisson", type=float)
+	parser.add_argument("--contact-thickness", type=float)
+	parser.add_argument("--contact-activation", type=float)
+	initial_options = parser.add_mutually_exclusive_group()
+	initial_options.add_argument("--perturbation-amplitude", type=float)
+	initial_options.add_argument("--initial-bend-degrees", type=float)
+	floor_options = parser.add_mutually_exclusive_group()
+	floor_options.add_argument("--floor", dest="floor", action="store_true")
+	floor_options.add_argument("--no-floor", dest="floor", action="store_false")
+	parser.set_defaults(floor=None)
 	args = parser.parse_args()
+	profile = json.loads(args.profile.read_text()) if args.profile else None
+	reference = profile is not None and "material" in profile
+	args.mode = args.mode or ("reference" if reference else "strain-limited")
+	if reference != (args.mode == "reference"):
+		parser.error("reference material profiles require --mode reference; legacy profiles use baseline or strain-limited")
+	overrides = {
+		"surface_density_kg_m2": args.surface_density,
+		"membrane_stiffness_n_m": args.membrane_stiffness,
+		"bending_rigidity_n_m": args.bending_rigidity,
+		"poisson": args.poisson, "contact_thickness_m": args.contact_thickness,
+	}
+	if not reference and any(value is not None for value in overrides.values()):
+		parser.error("material overrides require a reference profile")
+	try:
+		material = from_profile(profile, overrides) if reference else None
+		strain_limit = constitutive_from_profile(profile) if reference else None
+		if reference and (args.extension_limit is not None or args.strain_barrier_surface_stiffness is not None):
+			if strain_limit is None:
+				raise ValueError("strain barrier overrides require a strain-limited material profile")
+			strain_limit = replace(strain_limit,
+				limit=args.extension_limit if args.extension_limit is not None else strain_limit.limit,
+				surface_stiffness_n_m=args.strain_barrier_surface_stiffness
+				if args.strain_barrier_surface_stiffness is not None else strain_limit.surface_stiffness_n_m)
+		if not reference and args.strain_barrier_surface_stiffness is not None:
+			raise ValueError("surface strain barrier overrides require a reference profile")
+		material_metadata = material.metadata(strain_limit) if reference else None
+	except (ValueError, TypeError) as error:
+		parser.error(str(error))
+	args.extension_limit = args.extension_limit if args.extension_limit is not None else 1.06
+	args.rows = args.rows if args.rows is not None else (
+		math.ceil(profile["height_m"] * args.columns / (math.pi * profile["diameter_m"])) + 1
+		if reference else 60)
+	args.dt = args.dt if args.dt is not None else (1 / 240 if reference else 0.01)
+	args.floor = args.floor if args.floor is not None else (not reference or strain_limit is not None)
+	args.contact_activation = args.contact_activation if args.contact_activation is not None else (
+		profile.get("contact_activation_m", material.contact_thickness_m / 4) if reference else 0.001)
+	if not math.isfinite(args.dt) or args.dt <= 0:
+		parser.error("dt must be finite and positive")
+	if not math.isfinite(args.pn_tolerance) or args.pn_tolerance <= 0:
+		parser.error("PN tolerance must be finite and positive")
+	if not math.isfinite(args.contact_activation) or args.contact_activation <= 0:
+		parser.error("contact activation must be finite and positive")
+	if args.perturbation_amplitude is not None and (
+		not reference or not math.isfinite(args.perturbation_amplitude) or args.perturbation_amplitude < 0):
+		parser.error("perturbation amplitude must be finite, nonnegative, and used with a reference")
+	if reference and args.initial_bend_degrees is None and args.perturbation_amplitude is None:
+		args.initial_bend_degrees = profile.get("initial_bend_degrees")
+	if args.initial_bend_degrees is not None and not isinstance(args.initial_bend_degrees, (int, float)):
+		parser.error("initial bend must be numeric")
+	if args.initial_bend_degrees is not None and not math.isfinite(args.initial_bend_degrees):
+		parser.error("initial bend must be finite")
 	if args.frames < 1 or args.columns < 4 or args.rows < 3:
 		parser.error("positive frames, at least four columns and three rows required")
 	if not math.isfinite(args.extension_limit) or args.extension_limit <= 1:
@@ -54,9 +135,18 @@ def main():
 	if any(output.glob("shell*.obj")):
 		parser.error("use a fresh output directory to avoid mixing recorded experiments")
 	mesh = output / "tube.obj"
-	profile = json.loads(args.profile.read_text()) if args.profile else None
 	if profile:
 		vertices, faces, geometry_report = generate(profile, args.columns, args.rows)
+		if reference:
+			elevation = 0.45 if args.floor else 0.0
+			vertices = [(x, y + elevation, z) for x, y, z in vertices]
+			geometry_report.update({
+				"reference_family": profile["reference_family"],
+				"case_id": profile["name"], "material": material_metadata,
+				"fabric_mass_kg": material.surface_density_kg_m2 * geometry_report["surface_area_m2"],
+				"inlet_elevation_m": elevation, "floor": args.floor,
+				"dt_s": args.dt, "gravity_m_s2": 9.80665,
+			})
 		write_obj(mesh, vertices, faces)
 	else:
 		vertices = make_tube(mesh, args.columns, args.rows)
@@ -74,53 +164,87 @@ def main():
 	os.chdir(output)
 	(output / "output").mkdir(exist_ok=True)
 	sys.argv = ["cipc_tube"]
-	sim = FEMDiscreteShellBase("double", 3)
+	class AcceptedStepSimulation(FEMDiscreteShellBase):
+		def advance_one_time_step(self, dt):
+			nominal_dt = self.dt
+			self.dt = dt
+			try:
+				super().advance_one_time_step(dt)
+				self.native_step_durations.append(self.dt)
+				self.barrier_coefficients.append(self.kappa_s[0])
+			finally:
+				self.dt = nominal_dt
+
+	sim = AcceptedStepSimulation("double", 3)
+	sim.native_step_durations = []
+	sim.barrier_coefficients = []
 	sim.output_folder = str(output) + os.sep
-	sim.dt = 0.01
+	sim.dt = args.dt
 	sim.frame_dt = 1 / 30
 	sim.frame_num = args.frames
 	sim.withCollision = True
 	sim.mu = 0.3
-	sim.PNTol = 1e-4
+	sim.PNTol = args.pn_tolerance
 	mesh_range = sim.add_shell_3D(str(mesh), Vector3d(0, 0, 0), Vector3d(0, 0, 0), Vector3d(0, 1, 0), 0)
 	# DBC selection is relative to the mesh bounding box; select only the base ring.
 	sim.set_DBC_with_range(Vector3d(-0.1, -0.1, -0.1), Vector3d(1.1, 1.1, 1.1),
 				Vector3d(0, 0, 0), Vector3d(0, 0, 0), Vector3d(0, 1, 0), 0,
 				Vector4i(0, 0, args.columns, -1))
 	floor_mesh = output / "floor.obj"
-	floor_mesh.write_text("v -3 -0.001 -3\nv 3 -0.001 -3\nv 3 -0.001 3\nv -3 -0.001 3\nf 1 3 2\nf 1 4 3\n")
-	floor_range = sim.add_shell_3D(str(floor_mesh), Vector3d(0, 0, 0),
+	floor_height = 0.0 if reference else -0.001
+	if args.floor:
+		floor_extent = max(3.0, geometry_report["height_m"]) if reference else 3.0
+		floor_mesh.write_text(
+			f"v {-floor_extent} {floor_height} {-floor_extent}\n"
+			f"v {floor_extent} {floor_height} {-floor_extent}\n"
+			f"v {floor_extent} {floor_height} {floor_extent}\n"
+			f"v {-floor_extent} {floor_height} {floor_extent}\nf 1 3 2\nf 1 4 3\n")
+		floor_range = sim.add_shell_3D(str(floor_mesh), Vector3d(0, 0, 0),
 								Vector3d(0, 0, 0), Vector3d(0, 1, 0), 0)
-	sim.set_DBC_with_range(Vector3d(-0.1, -0.1, -0.1), Vector3d(1.1, 1.1, 1.1),
+		sim.set_DBC_with_range(Vector3d(-0.1, -0.1, -0.1), Vector3d(1.1, 1.1, 1.1),
 						   Vector3d(0, 0, 0), Vector3d(0, 0, 0), Vector3d(0, 1, 0), 0, floor_range)
 	thickness = 0.0002
 	density = 0.083 / thickness
 	youngs = 3e6
 	poisson = 0.3
 	membrane_multiplier = 0.01 if args.mode == "strain-limited" else 1.0
-	sim.initialize(density, youngs * membrane_multiplier, poisson, thickness, 0)
-	sim.bendingStiffMult = 0.1 / membrane_multiplier
-	# edgeInfo[0] is the upstream hinge rest angle; a sewn sheet has zero rest curvature.
-	for i in range(len(sim.edgeInfo)):
-		hinge = sim.edgeInfo[i]
-		sim.edgeInfo[i] = Vector3d(0, hinge[1], hinge[2])
-	sim.kappa_s = Vector2d(1e3, 0) if args.mode == "strain-limited" else Vector2d(0, 0)
-	sim.s = Vector2d(args.extension_limit, 0)
-	sim.initialize_OIPC(0.001, thickness)
+	if reference:
+		initialize(sim, material, activation_distance=args.contact_activation, strain_limit=strain_limit)
+		# The floor is a fixed obstacle, not an additional fabric specimen.
+		if args.floor:
+			exclude_fixed_obstacle_gravity(sim, range(len(vertices), len(vertices) + 4))
+	else:
+		sim.initialize(density, youngs * membrane_multiplier, poisson, thickness, 0)
+		sim.bendingStiffMult = 0.1 / membrane_multiplier
+		# edgeInfo[0] is the upstream hinge rest angle; a sewn sheet has zero rest curvature.
+		for i in range(len(sim.edgeInfo)):
+			hinge = sim.edgeInfo[i]
+			sim.edgeInfo[i] = Vector3d(0, hinge[1], hinge[2])
+		sim.kappa_s = Vector2d(1e3, 0) if args.mode == "strain-limited" else Vector2d(0, 0)
+		sim.s = Vector2d(args.extension_limit, 0)
+		sim.initialize_OIPC(args.contact_activation, thickness)
 	# Smooth centerline bend avoids a discontinuous rotation next to the fixed cuff.
-	curvature = math.radians(1.0) / geometry_report["height_m"]
 	lines = mesh.read_text().splitlines()
-	for i, (x, y, z) in enumerate(vertices):
-		angle = curvature * y
-		px = (1 - math.cos(angle)) / curvature + x * math.cos(angle)
-		py = math.sin(angle) / curvature - x * math.sin(angle)
+	amplitude = args.perturbation_amplitude if args.perturbation_amplitude is not None else 0.01
+	bend_degrees = args.initial_bend_degrees
+	if not reference and bend_degrees is None:
+		bend_degrees = 1.0
+	if bend_degrees is not None:
+		initial_vertices = bend_vertices(vertices, geometry_report["height_m"],
+			elevation if reference else 0, bend_degrees)
+	else:
+		initial_vertices = [(x + amplitude * profile["diameter_m"] * math.sin(
+			math.pi * (y - elevation) / (2 * profile["height_m"])), y, z)
+			for x, y, z in vertices]
+	for i, (px, py, z) in enumerate(initial_vertices):
 		lines[i] = f"v {px:.17g} {py:.17g} {z:.17g}"
-	lines.extend(floor_mesh.read_text().splitlines()[:4])
 	# Reorder vertices ahead of faces and retain both components' topology.
 	initial = output / "initial.obj"
-	initial.write_text("\n".join(lines[:len(vertices)] + lines[-4:] +
-		lines[len(vertices):-4] + [f"f {len(vertices)+1} {len(vertices)+3} {len(vertices)+2}",
-		f"f {len(vertices)+1} {len(vertices)+4} {len(vertices)+3}"]) + "\n")
+	floor_lines = floor_mesh.read_text().splitlines()[:4] if args.floor else []
+	floor_faces = [f"f {len(vertices)+1} {len(vertices)+3} {len(vertices)+2}",
+		f"f {len(vertices)+1} {len(vertices)+4} {len(vertices)+3}"] if args.floor else []
+	initial.write_text("\n".join(lines[:len(vertices)] + floor_lines +
+		lines[len(vertices):] + floor_faces) + "\n")
 	sim.load_frame(str(initial))
 	metadata = {
 		"backend": "C-IPC", "upstream_commit": "9c6cbe3a5bef09a967ca8d420056adfafdf1fc9a",
@@ -134,15 +258,91 @@ def main():
 		"extension_limit": args.extension_limit if args.mode == "strain-limited" else None,
 		"extension_barrier_coefficient": 1e3 if args.mode == "strain-limited" else 0,
 		"bending_multiplier": sim.bendingStiffMult, "dt_s": sim.dt,
+		"solver_pn_tolerance": sim.PNTol,
 		"frame_dt_s": sim.frame_dt, "frames": args.frames,
-		"vertices": len(vertices), "base_attachment": True, "floor": True,
-		"floor_height_m": -0.001, "bending_reference": "flat",
+		"vertices": len(vertices), "base_attachment": True, "floor": args.floor,
+		"floor_height_m": floor_height if args.floor else None, "bending_reference": "flat",
 		"initial_tip_tangent_lean_degrees": 1.0,
 		"initial_perturbation": "smooth centerline bend",
 		"pressure": False, "warning": "Prototype parameters, not measured fabric."
 	}
+	if reference:
+		native = native_material(material, strain_limit)
+		metadata.update({
+			**material_metadata, "material": material_metadata,
+			"case_id": profile["name"], "reference_family": profile["reference_family"],
+			"material_overrides": {key: value for key, value in overrides.items() if value is not None},
+			"mode": "reference", "membrane_multiplier": 1.0,
+			"youngs_pa": native.youngs, "poisson": material.poisson,
+			"thickness_m": native.reference_thickness_m, "density_kg_m3": native.density,
+			"fabric_mass_kg": material.surface_density_kg_m2 * geometry_report["surface_area_m2"],
+			"floor": args.floor, "floor_height_m": floor_height if args.floor else None,
+			"inlet_elevation_m": elevation, "contact_activation_m": args.contact_activation,
+			"physical_fabric_vertex_indices": list(range(len(vertices))),
+			"fixed_obstacle_vertex_indices": list(range(len(vertices), len(vertices) + 4)) if args.floor else [],
+			"obstacle_mass_convention": "auxiliary backend diagonal; excluded from physical fabric mass",
+			"initial_tip_tangent_lean_degrees": None,
+			"initial_perturbation": "sinusoidal centerline offset",
+			"perturbation_amplitude_diameters": amplitude,
+			"gravity_m_s2": 9.80665,
+			"provenance": profile.get("provenance", {}),
+			"sensitivity_envelope": profile.get("sensitivity_envelope"),
+			"warning": "Declared reference assumptions; not product calibration.",
+		})
+	if bend_degrees is not None:
+		metadata.update({
+			"initial_tip_tangent_lean_degrees": bend_degrees,
+			"initial_perturbation": "smooth centerline bend" if bend_degrees else "none",
+			"perturbation_amplitude_diameters": None,
+			"initial_shape_is_rest_shape": False,
+		})
 	(output / "metadata.json").write_text(json.dumps(metadata, indent=2))
+	initial_barrier_coefficient = sim.kappa_s[0]
 	sim.run()
+	barrier_range = [min([initial_barrier_coefficient] + sim.barrier_coefficients),
+		max([initial_barrier_coefficient] + sim.barrier_coefficients)]
+	metadata.update({
+		"accepted_time_s": sim.t,
+		"native_integrated_time_s": math.fsum(sim.native_step_durations),
+		"native_step_count": len(sim.native_step_durations),
+		"native_substep_dt_range_s": [min(sim.native_step_durations), max(sim.native_step_durations)],
+		"strain_barrier_initial_coefficient_pa": initial_barrier_coefficient,
+		"strain_barrier_final_coefficient_pa": sim.kappa_s[0],
+		"strain_barrier_observed_coefficient_range_pa": barrier_range,
+		"strain_barrier_adaptation_observed": barrier_range[0] != barrier_range[1],
+		"strain_barrier_observation_scope": "after accepted native substeps; not within-substep transitions",
+	})
+	(output / "metadata.json").write_text(json.dumps(metadata, indent=2))
+	if reference:
+		assembled_mass = sum(sim.massMatrix[3*i, 3*i] for i in range(len(vertices)))
+		expected_mass = metadata["fabric_mass_kg"]
+		if abs(assembled_mass / expected_mass - 1) > 1e-6:
+			raise RuntimeError("Assembled fabric mass does not match the reference mesh")
+		records = []
+		fixed = geometry_report["base_vertex_indices"]
+		# Compare like-for-like serialized coordinates; the backend OBJ writer rounds.
+		initial_points = read_vertices(output / "shell0.obj")
+		for frame in range(args.frames + 1):
+			points = read_vertices(output / f"shell{frame}.obj")
+			minimum, maximum = stretch_range(vertices, points[:len(vertices)], faces)
+			pin_error = max(abs(points[i][axis] - initial_points[i][axis])
+							for i in fixed for axis in range(3))
+			if pin_error > 1e-8:
+				raise RuntimeError(f"Reference cuff moved in frame {frame}")
+			if args.floor:
+				floor_error = max(abs(points[i][axis] - initial_points[i][axis])
+								  for i in range(len(vertices), len(vertices)+4) for axis in range(3))
+				if floor_error > 1e-8:
+					raise RuntimeError(f"Fixed floor moved in frame {frame}")
+			records.append({"frame": frame, "time_s": frame * sim.frame_dt,
+				"minimum_principal_stretch": minimum, "maximum_principal_stretch": maximum,
+				"cuff_error_m": pin_error})
+		(output / "diagnostics.json").write_text(json.dumps({
+			"fabric_mass_kg": assembled_mass, "expected_fabric_mass_kg": expected_mass,
+			"accepted_time_s": sim.t, "pn_iterations": sim.PNIterCount,
+			"pin_check_reference": "decoded backend frame 0; limited by OBJ precision",
+			"frames": records, "physical_contact_validation": "see structural contact fixture",
+		}, indent=2))
 
 
 if __name__ == "__main__":

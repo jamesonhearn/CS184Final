@@ -23,6 +23,7 @@ docs/
 !/docs/
 /docs/*
 !/docs/CIPC-DESIGN.md
+!/docs/AIR-DANCER-LITERATURE.md
 notes/
 scratch/
 *.local.md

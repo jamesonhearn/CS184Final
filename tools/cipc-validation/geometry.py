@@ -22,8 +22,12 @@ def generate(profile, columns, rows):
 	if columns < 4 or rows < 3:
 		raise ValueError('At least four circumference and three axial points required')
 	# Preserve the taper transition as a distinct ring rather than straddling it.
+	cap_segments = int(profile.get('cap_radial_segments', 1))
+	if cap_segments < 1 or (shape == 'flat_cap' and cap_segments >= rows-1):
+		raise ValueError('Invalid cap radial subdivision count')
 	if shape == 'flat_cap':
-		levels = [height*i/(rows-2) for i in range(rows-1)] + [height]
+		torso_segments = rows-1-cap_segments
+		levels = [height*i/torso_segments for i in range(torso_segments+1)] + [height]*cap_segments
 	elif ratio < 1:
 		taper_segments = max(1, min(rows - 2, round((rows - 1) * taper / height)))
 		torso_segments = rows - 1 - taper_segments
@@ -35,8 +39,9 @@ def generate(profile, columns, rows):
 	for ring, y in enumerate(levels):
 		fraction = max(0.0, (y-(height-taper))/taper) if taper else 0
 		radius = diameter/2 * (1-fraction*(1-math.sqrt(ratio)))
-		if shape == 'flat_cap' and ring == rows-1:
-			radius = diameter/2 * math.sqrt(ratio)
+		if shape == 'flat_cap' and ring > torso_segments:
+			fraction = (ring-torso_segments)/cap_segments
+			radius = diameter/2 * (1-fraction*(1-math.sqrt(ratio)))
 		for col in range(columns):
 			theta = 2*math.pi*col/columns
 			vertices.append((radius*math.cos(theta),y,radius*math.sin(theta)))
@@ -47,7 +52,7 @@ def generate(profile, columns, rows):
 			faces.extend(((a,c,b),(b,c,d)))
 	edges = defaultdict(list)
 	area = 0.0
-	cap_start = 2*columns*(rows-2)
+	cap_start = 2*columns*(rows-1-cap_segments)
 	for face_index, face in enumerate(faces):
 		a,b,c = [vertices[i] for i in face]
 		u=[b[i]-a[i] for i in range(3)]; v=[c[i]-a[i] for i in range(3)]
@@ -94,3 +99,41 @@ def write_obj(path, vertices, faces):
 			out.write(f'v {x:.17g} {y:.17g} {z:.17g}\n')
 		for a,b,c in faces:
 			out.write(f'f {a+1} {b+1} {c+1}\n')
+
+
+def read_vertices(path):
+	vertices = [tuple(float(value) for value in line.split()[1:4])
+				for line in path.read_text().splitlines() if line.startswith('v ')]
+	if not vertices or any(len(point) != 3 or not all(math.isfinite(v) for v in point)
+						   for point in vertices):
+		raise ValueError(f'Invalid or nonfinite OBJ vertices: {path}')
+	return vertices
+
+
+def stretch_range(rest, current, faces):
+	if len(rest) != len(current):
+		raise ValueError('Reference and current vertex counts differ')
+	minimum, maximum = math.inf, 0.0
+	for face in faces:
+		metrics = []
+		for points in (rest, current):
+			a, b, c = (points[i] for i in face)
+			u = [b[i] - a[i] for i in range(3)]
+			v = [c[i] - a[i] for i in range(3)]
+			metrics.append((sum(x*x for x in u), sum(x*y for x, y in zip(u, v)), sum(x*x for x in v)))
+		a, b, c = metrics[0]
+		x, y, z = metrics[1]
+		det = a*c - b*b
+		current_det = x*z - y*y
+		if det <= 0 or current_det <= 0 or not all(math.isfinite(v) for v in (det, current_det)):
+			raise ValueError('Degenerate reference or deformed triangle')
+		trace = (c*x + a*z - 2*b*y) / det
+		product = current_det / det
+		discriminant = max(0.0, trace*trace - 4*product)
+		largest = (trace + math.sqrt(discriminant)) / 2
+		smallest = product / largest
+		minimum = min(minimum, math.sqrt(smallest))
+		maximum = max(maximum, math.sqrt(largest))
+	if not faces:
+		raise ValueError('Stretch diagnostics require faces')
+	return minimum, maximum

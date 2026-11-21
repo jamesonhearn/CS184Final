@@ -1,0 +1,21 @@
+{
+  "name": "fabric-10-open-v1",
+  "reference_family": "fabric-surrogate-v1",
+  "height_m": 3.048,
+  "diameter_m": 0.3048,
+  "outlet_area_ratio": 1.0,
+  "taper_height_m": 0.0,
+  "material": {
+    "surface_density_kg_m2": 0.083,
+    "reference_thickness_m": 0.0001,
+    "membrane_stiffness_n_m": 30000.0,
+    "poisson": 0.3,
+    "bending_rigidity_n_m": 0.000001,
+    "contact_thickness_m": 0.0001
+  },
+  "provenance": {
+    "geometry": "Nominal 10 ft by 12 in single-tube surrogate; not a measured complete product",
+    "material": "Assumed reference values, not calibrated commercial nylon",
+    "reference": "docs/AIR-DANCER-REFERENCE-MODELS.md"
+  }
+}

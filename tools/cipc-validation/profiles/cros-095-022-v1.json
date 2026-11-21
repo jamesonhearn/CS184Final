@@ -1,0 +1,22 @@
+{
+  "name": "cros-095-022-v1",
+  "reference_family": "cros-film-v1",
+  "height_m": 0.95,
+  "diameter_m": 0.022,
+  "outlet_area_ratio": 1.0,
+  "taper_height_m": 0.0,
+  "reported_onset_speed_m_s": 27.7,
+  "material": {
+    "surface_density_kg_m2": 0.083,
+    "reference_thickness_m": 0.0001,
+    "membrane_stiffness_n_m": 450.0,
+    "poisson": 0.3,
+    "bending_rigidity_n_m": 4.120879120879122e-7,
+    "contact_thickness_m": 0.0001
+  },
+  "provenance": {
+    "reported": "Cros et al. 2012: dimensions, areal mass, thickness, modulus, onset speed",
+    "assumed": "Poisson ratio, homogeneous plate bending, loop-only attachment, flat rest bending, no seam reinforcement or leakage",
+    "source": "https://doi.org/10.1007/978-3-642-17958-7_2"
+  }
+}
