@@ -43,12 +43,18 @@ def main():
 	parser.add_argument("--rows", type=int, default=60)
 	parser.add_argument("--mode", choices=("baseline", "strain-limited"), default="strain-limited")
 	parser.add_argument("--extension-limit", type=float, default=1.06)
+	pressure_options = parser.add_mutually_exclusive_group()
+	pressure_options.add_argument("--prescribed-pressure-pa", type=float)
+	pressure_options.add_argument("--air-config", type=Path)
+	parser.add_argument("--air-module-dir", type=Path)
 	args = parser.parse_args()
 	if args.frames < 1 or args.columns < 4 or args.rows < 3:
 		parser.error("positive frames, at least four columns and three rows required")
 	if not math.isfinite(args.extension_limit) or args.extension_limit <= 1:
 		parser.error("extension limit must be finite and greater than 1")
 	upstream = args.upstream.resolve()
+	air_config = json.loads(args.air_config.read_text()) if args.air_config else None
+	module_dir = args.air_module_dir.resolve() if args.air_module_dir else upstream.parent / "air-build"
 	output = args.output.resolve()
 	output.mkdir(parents=True, exist_ok=True)
 	if any(output.glob("shell*.obj")):
@@ -74,7 +80,19 @@ def main():
 	os.chdir(output)
 	(output / "output").mkdir(exist_ok=True)
 	sys.argv = ["cipc_tube"]
-	sim = FEMDiscreteShellBase("double", 3)
+	class CoupledSimulation(FEMDiscreteShellBase):
+		adapter = None
+		def advance_one_time_step(self, dt):
+			nominal = self.dt
+			self.dt = dt
+			try:
+				if self.adapter:
+					self.adapter.advance(dt, lambda h: super(CoupledSimulation, self).advance_one_time_step(h))
+				else:
+					super().advance_one_time_step(dt)
+			finally:
+				self.dt = nominal
+	sim = CoupledSimulation("double", 3)
 	sim.output_folder = str(output) + os.sep
 	sim.dt = 0.01
 	sim.frame_dt = 1 / 30
@@ -122,6 +140,24 @@ def main():
 		lines[len(vertices):-4] + [f"f {len(vertices)+1} {len(vertices)+3} {len(vertices)+2}",
 		f"f {len(vertices)+1} {len(vertices)+4} {len(vertices)+3}"]) + "\n")
 	sim.load_frame(str(initial))
+	if args.prescribed_pressure_pa is not None or air_config is not None:
+		from pressure_adapter import PressureAdapter
+		sys.path.insert(0, str(module_dir))
+		from cipc_air import AirParams, FanPoint
+		params = AirParams()
+		if air_config is not None:
+			for key, value in air_config.items():
+				if key == "fan_curve":
+					points = []
+					for pressure, flow in value:
+						point = FanPoint(); point.p_gauge = pressure; point.Q_ambient = flow; points.append(point)
+					params.fan_curve = points
+				elif key in ("p_atm", "T", "R", "Cd", "p_fan_max", "Q_fan_max", "substeps"):
+					setattr(params, key, value)
+				else:
+					raise ValueError(f"Unknown air setting: {key}")
+		sim.adapter = PressureAdapter(sim, mesh, args.columns, args.rows, module_dir=module_dir,
+			prescribed_pressure=args.prescribed_pressure_pa, air_params=params)
 	metadata = {
 		"backend": "C-IPC", "upstream_commit": "9c6cbe3a5bef09a967ca8d420056adfafdf1fc9a",
 		"uncalibrated": True, "height_m": geometry_report["height_m"],
@@ -139,10 +175,17 @@ def main():
 		"floor_height_m": -0.001, "bending_reference": "flat",
 		"initial_tip_tangent_lean_degrees": 1.0,
 		"initial_perturbation": "smooth centerline bend",
-		"pressure": False, "warning": "Prototype parameters, not measured fabric."
+		"pressure": sim.adapter is not None,
+		"pressure_formulation": "staggered lagged fabric traction" if sim.adapter else None,
+		"air_config": air_config, "prescribed_pressure_pa": args.prescribed_pressure_pa,
+		"warning": "Prototype parameters, not measured fabric."
 	}
 	(output / "metadata.json").write_text(json.dumps(metadata, indent=2))
 	sim.run()
+	if sim.adapter:
+		(output / "coupling.json").write_text(json.dumps(sim.adapter.records, indent=2))
+	metadata["accepted_time_s"] = sim.t
+	(output / "metadata.json").write_text(json.dumps(metadata, indent=2))
 
 
 if __name__ == "__main__":
