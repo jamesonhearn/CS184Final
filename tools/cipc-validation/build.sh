@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
-work="$root/out/cipc"
+work="${CIPC_WORK_DIR:-$root/out/cipc}"
 mkdir -p "$work"
 if [ ! -d "$work/upstream/.git" ]; then
   git clone https://github.com/ipc-sim/Codim-IPC.git "$work/upstream"
@@ -38,8 +38,25 @@ s = meta.read_text()
 s = s.replace('using type = if_<invoke<Fn, A>, pair<list<Yes..., A>, list<No...>>,',
 			  'using type = if_<meta::invoke<Fn, A>, pair<list<Yes..., A>, list<No...>>,')
 meta.write_text(s)
+exporter = p.parent / 'Library/EXPORTER.cpp'
+s = exporter.read_text()
+marker = '// Project coupling snapshot API'
+if marker not in s:
+	s = s.replace('    Export_Vector(m);', '''    // Project coupling snapshot API
+	m.def("surface_positions", [](MESH_NODE<double, 3>& X) {
+		std::vector<VECTOR<double, 3>> result(X.size);
+		X.Each([&](int id, auto data) { result[id] = std::get<0>(data); });
+		return result;
+	});
+	Export_Vector(m);''')
+exporter.write_text(s)
 PY
 cmake -S "$work/upstream" -B "$work/build" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DLINEAR_SOLVER=EIGEN \
   -DPYTHON_EXECUTABLE="$work/venv/bin/python" -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-cmake --build "$work/build" --parallel 2
+cmake --build "$work/build" --target JGSL --parallel 2
+cmake -S "$root/air_model" -B "$work/air-build" -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DBUILD_CIPC_PYTHON=ON \
+  -Dpybind11_DIR="$("$work/venv/bin/python" -m pybind11 --cmakedir)" \
+  -DPYTHON_EXECUTABLE="$work/venv/bin/python"
+cmake --build "$work/air-build" --parallel 2

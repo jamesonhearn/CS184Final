@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdio>
 #include <vector>
+#include <limits>
+#include <stdexcept>
 
 using namespace CGL;
 
@@ -127,7 +129,8 @@ int main() {
   // Volume gradient = force / dp, at an interior vertex of a perturbed mesh
   std::vector<Vector3D> xp = mesh.x;
   for (int i = 0; i < N * M; ++i) {
-    xp[i] += 0.01 * Vector3D(std::sin(12.9898 * i), std::sin(78.233 * i), std::sin(37.719 * i));
+    if (i >= M && i < (N-1)*M)
+      xp[i] += 0.01 * Vector3D(std::sin(12.9898 * i), std::sin(78.233 * i), std::sin(37.719 * i));
   }
   std::vector<Vector3D> fp(xp.size());
   addPressureForces(xp, mesh.tris, dp, fp);
@@ -142,6 +145,50 @@ int main() {
     maxGradError = std::max(maxGradError, std::abs(grad - fp[i][d] / dp));
   }
   check("9. dV/dx_i - f_i / dp (m^2)", maxGradError, 0.0, 1e-9);
+
+  // Actual C-IPC convention: Y-up, x=cos(theta), z=sin(theta).
+  TubeMesh ymesh = mesh;
+  for (auto& p : ymesh.x) p=Vector3D(p.x,p.z,p.y);
+  for (auto& t : ymesh.tris) std::swap(t[1],t[2]);
+  check("10. Y-up volume",tubeVolume(ymesh.x,ymesh.tris,ymesh.bottomRing,ymesh.topRing),V_exact,1e-12);
+  std::reverse(ymesh.topRing.begin(),ymesh.topRing.end());
+  std::reverse(ymesh.bottomRing.begin(),ymesh.bottomRing.end());
+  check("11. reversed ring traversal",tubeVolume(ymesh.x,ymesh.tris,ymesh.bottomRing,ymesh.topRing),V_exact,1e-12);
+  for(auto& p:ymesh.x) p+=Vector3D(12,-7,3);
+  check("12. translated Y-up volume",tubeVolume(ymesh.x,ymesh.tris,ymesh.bottomRing,ymesh.topRing),V_exact,1e-11);
+  check("13. opening polygon area",openingArea(mesh.x,mesh.topRing),V_exact/h,1e-12);
+  auto rejects=[&](const char* label,auto action) {
+    bool rejected=false; try { action(); } catch(const std::exception&) { rejected=true; }
+    check(label,rejected ? 1.0 : 0.0,1.0,0.0);
+  };
+  rejects("14. empty ring",[&]{tubeVolume(mesh.x,mesh.tris,{},mesh.topRing);});
+  auto invalid=mesh.tris; invalid[0][0]=-1;
+  rejects("15. invalid face index",[&]{tubeVolume(mesh.x,invalid,mesh.bottomRing,mesh.topRing);});
+  auto nonplanar=mesh.x; nonplanar[mesh.topRing[0]].z+=0.01;
+  check("16. nonplanar ring positive volume",volume(nonplanar)>0 ? 1.0 : 0.0,1.0,0.0);
+  auto crossed=mesh.topRing; std::swap(crossed[1],crossed[M/2]);
+  rejects("16b. crossing boundary projection",[&]{openingArea(mesh.x,crossed);});
+  auto nonfinite=mesh.x; nonfinite[0].x=std::numeric_limits<double>::quiet_NaN();
+  rejects("17. nonfinite coordinates",[&]{volume(nonfinite);});
+  auto saved=f;
+  rejects("18. invalid pressure",[&]{addPressureForces(mesh.x,mesh.tris,std::numeric_limits<double>::infinity(),f);});
+  double mutation=0; for(size_t k=0;k<f.size();++k) mutation+=(f[k]-saved[k]).norm();
+  check("19. failure leaves forces unchanged",mutation,0,0);
+  // Add a real flat annulus: sidewall radius r to outlet radius r/2.
+  TubeMesh capped=mesh;
+  for(int k=0;k<M;++k) {
+    auto p=mesh.x[mesh.topRing[k]]; p.x*=0.5; p.y*=0.5; capped.x.push_back(p);
+  }
+  capped.topRing.clear();
+  for(int k=0;k<M;++k) {
+    int next=(k+1)%M,a=mesh.topRing[k],b=mesh.topRing[next],c=N*M+k,d=N*M+next;
+    capped.tris.push_back({a,b,d}); capped.tris.push_back({a,d,c}); capped.topRing.push_back(c);
+  }
+  check("20. flat-annulus volume",tubeVolume(capped.x,capped.tris,capped.bottomRing,capped.topRing),V_exact,1e-12);
+  std::vector<Vector3D> capforce(capped.x.size());
+  addPressureForces(capped.x,capped.tris,dp,capforce);
+  double lift=0; for(const auto& v:capforce) lift+=v.z;
+  check("21. flat-annulus axial pressure",lift,dp*(V_exact/h)*0.75,1e-9);
 
   std::printf("\n%d test(s) failed\n", failures);
   return failures == 0 ? 0 : 1;

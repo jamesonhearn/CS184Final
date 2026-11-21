@@ -140,13 +140,16 @@ different source model and are rejected, not silently sorted.
 
 The mesh is given by vertex positions `x` and triangles `tris` (3 vertex indices each,
 ordered so that the normal points out of the tube). `bottomRing` and `topRing` list the
-indices of the boundary vertices, in the same rotational order as the fabric. Only `x`
+indices of the boundary vertices, in either traversal direction. Only `x`
 changes over time. `geometry_test` uses `CGL::Vector3D` from `../CGL/include`.
 
 - **Volume.** The open tube is closed by two virtual caps, each a fan of triangles around
-  the ring center (the bottom one is traversed backwards so that its normal points down).
-  Each triangle of the closed surface forms a tetrahedron with the origin, of signed volume
-  `x0 . (x1 x x2) / 6`. The sum is the enclosed volume, whatever the origin.
+	the ring center. Cap winding reverses the fabric's directed boundary edges, independent
+  of coordinate axis or ring ordering. Signed tetrahedra use a local reference origin.
+	Nonplanar rims use a centroid-fan closure. Their average-plane projection must
+  be strictly star shaped with a single winding; consistent manifold edges, finite data and
+  positive oriented volume are required. Self-intersection is a backend precondition:
+  a signed-volume sum alone does not certify a valid collapsed fluid domain.
 - **Forces.** Each fabric triangle receives `F = p_gauge * area * normal
   = p_gauge / 2 * (x1 - x0) x (x2 - x0)`, split equally between its 3 vertices.
   Caps are virtual and receive no force. At interior vertices `f_i = p_gauge * dV/dx_i`.
@@ -165,7 +168,70 @@ Test results (cylinder, 20 rings of 32 vertices, r = 0.15 m, h = 5 m):
 - Interior forces are radial and outward; their axial resultant is zero, and with the caps
   added the total force is zero.
 - `sum |f| / (p_gauge * lateral area) = cos(pi / 32) = 0.995` (faceted cylinder).
-- Finite-difference check of `f_i = p_gauge * dV/dx_i` to 1e-13.
+- Finite-difference check of `f_i = p_gauge * dV/dx_i` with 1e-9 acceptance tolerance.
+- Y-up C-IPC coordinates, reversed ring lists, translated meshes, invalid inputs,
+  transactional force assembly and real flat-annulus axial force are checked.
+
+## C-IPC pressure coupling adapter
+
+`tube_geometry` is a reusable C++ library. Enable `BUILD_CIPC_PYTHON=ON` with
+`pybind11_DIR` to build `cipc_air`, exposing AirChamber, opening area, volume and
+pressure traction. `tools/cipc-validation/build.sh` builds it using the C-IPC
+Python environment and adds a read-only `JGSL.surface_positions(X)` binding.
+No solver mechanics or pressure Hessian is changed by that binding.
+
+`pressure_adapter.py` reads live positions, uses fabric-only faces and labeled
+boundary rings, advances the chamber with current volume/opening, and replaces
+nodal forces with gravity plus gauge-pressure traction. Upstream computes
+acceleration from `M*a=bodyForce`; bodyForce therefore contains nodal Newtons,
+not accelerations. Floor loads are zero. Loads are frozen during each native
+implicit solve: this is staggered lagged traction, not a conservative pressure
+potential or fully implicit fluid-structure coupling.
+
+The tube driver accepts `--prescribed-pressure-pa <Pa>` or `--air-config <json>`
+and `--air-module-dir <module-build-directory>`. They are mutually exclusive.
+Air JSON accepts p_atm, T, R, Cd, p_fan_max, Q_fan_max, substeps and optional
+fan_curve pairs [gauge pressure, ambient volume flow]; outlet area comes from
+current geometry. Use the same Python interpreter that built both modules.
+
+Each requested native substep passes its actual dt into C-IPC and the adapter.
+`coupling.json` records applied pressure, pre/post mechanics volume, opening area,
+force magnitude, integrated mass transfers and conservation residual. Air output
+uses the pre-mechanics volume held fixed over that air step; it is not a pressure
+recomputed from the resulting geometry until the next update. Reset restores
+mechanics first, then recreates ambient air and clears adapter history. A failed
+step restores loads and marks the run failed; no mechanical rollback is promised.
+
+`openingArea` is the norm of the boundary area vector: projected area, not curved
+fan area or a certified flow aperture. Overlapping/non-star-shaped projections
+produce an explicit geometry failure;
+there is no silent minimum-volume or area clamp. This adapter is therefore not
+yet robust to arbitrary collapsed outlet geometry. Multiple cells, constriction
+measurement, momentum/shear loads and Cros flutter-onset physics remain pending.
+Uniform pressure on an open straight cylinder has zero axial resultant; flat
+fabric annuli are real loaded surfaces, but virtual closure caps are not.
+
+From the checkout root in WSL, build with
+`bash tools/cipc-validation/build.sh`. Then run:
+
+```bash
+ROOT="$PWD"
+PY="$ROOT/out/cipc/venv/bin/python"
+"$PY" tools/cipc-validation/tube.py --upstream "$ROOT/out/cipc/upstream" \
+  --air-module-dir "$ROOT/out/cipc/air-build" --output "$ROOT/out/pressure-run" \
+  --columns 8 --rows 12 --frames 2 --prescribed-pressure-pa 10
+```
+
+For chamber coupling replace `--prescribed-pressure-pa 10` with
+`--air-config "$ROOT/tools/cipc-validation/air-example.json"`. The supplied fan
+values are example settings. Use a fresh directory per run. The two-frame runs
+validate the live integration path, not sustained inflation or reopening.
+The existing recorded-frame exporter can visualize output without changing physics.
+
+Local validation: original air checks and expanded geometry tests passed; Python
+adapter accounting passed. Live prescribed and chamber runs completed eight native
+substeps covering 0.066667 s. Chamber mass residual was 4.21e-14 kg. Final-design
+pressure-ramp/reopening, moving-volume convergence and momentum loads remain open.
 
 ## Placeholders
 
