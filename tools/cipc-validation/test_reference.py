@@ -61,6 +61,10 @@ class ReferenceTests(unittest.TestCase):
 				for columns in (20, 40, 80):
 					vertices, faces, report = generate(profile, columns, 12)
 					circular_area = math.pi * profile["diameter_m"] * profile["height_m"]
+					cap_area = 0.0
+					if profile.get("outlet_shape") == "flat_cap":
+						cap_area = math.pi * (profile["diameter_m"] / 2)**2 * (1-profile["outlet_area_ratio"])
+						circular_area += cap_area
 					error = abs(report["surface_area_m2"] / circular_area - 1)
 					self.assertLess(error, previous)
 					previous = error
@@ -68,8 +72,11 @@ class ReferenceTests(unittest.TestCase):
 					self.assertEqual(report["outlet_vertex_indices"],
 									 list(range(len(vertices) - columns, len(vertices))))
 					discrete_mass = material.surface_density_kg_m2 * report["surface_area_m2"]
+					side_factor = math.sin(math.pi / columns) / (math.pi / columns)
+					cap_factor = math.sin(2 * math.pi / columns) / (2 * math.pi / columns)
+					expected_area = (circular_area-cap_area)*side_factor + cap_area*cap_factor
 					self.assertAlmostEqual(discrete_mass / (material.surface_density_kg_m2 * circular_area),
-										  math.sin(math.pi / columns) / (math.pi / columns))
+										  expected_area / circular_area)
 				self.assertLess(previous, 0.001)
 
 	def test_independent_material_mapping(self):

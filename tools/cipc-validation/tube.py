@@ -73,6 +73,10 @@ def main():
 	floor_options.add_argument("--floor", dest="floor", action="store_true")
 	floor_options.add_argument("--no-floor", dest="floor", action="store_false")
 	parser.set_defaults(floor=None)
+	pressure_options = parser.add_mutually_exclusive_group()
+	pressure_options.add_argument("--prescribed-pressure-pa", type=float)
+	pressure_options.add_argument("--air-config", type=Path)
+	parser.add_argument("--air-module-dir", type=Path)
 	args = parser.parse_args()
 	profile = json.loads(args.profile.read_text()) if args.profile else None
 	reference = profile is not None and "material" in profile
@@ -130,6 +134,8 @@ def main():
 	if not math.isfinite(args.extension_limit) or args.extension_limit <= 1:
 		parser.error("extension limit must be finite and greater than 1")
 	upstream = args.upstream.resolve()
+	air_config = json.loads(args.air_config.read_text()) if args.air_config else None
+	module_dir = args.air_module_dir.resolve() if args.air_module_dir else upstream.parent / "air-build"
 	output = args.output.resolve()
 	output.mkdir(parents=True, exist_ok=True)
 	if any(output.glob("shell*.obj")):
@@ -165,11 +171,15 @@ def main():
 	(output / "output").mkdir(exist_ok=True)
 	sys.argv = ["cipc_tube"]
 	class AcceptedStepSimulation(FEMDiscreteShellBase):
+		adapter = None
 		def advance_one_time_step(self, dt):
 			nominal_dt = self.dt
 			self.dt = dt
 			try:
-				super().advance_one_time_step(dt)
+				if self.adapter:
+					self.adapter.advance(dt, lambda h: super(AcceptedStepSimulation, self).advance_one_time_step(h))
+				else:
+					super().advance_one_time_step(dt)
 				self.native_step_durations.append(self.dt)
 				self.barrier_coefficients.append(self.kappa_s[0])
 			finally:
@@ -246,6 +256,24 @@ def main():
 	initial.write_text("\n".join(lines[:len(vertices)] + floor_lines +
 		lines[len(vertices):] + floor_faces) + "\n")
 	sim.load_frame(str(initial))
+	if args.prescribed_pressure_pa is not None or air_config is not None:
+		from pressure_adapter import PressureAdapter
+		sys.path.insert(0, str(module_dir))
+		from cipc_air import AirParams, FanPoint
+		params = AirParams()
+		if air_config is not None:
+			for key, value in air_config.items():
+				if key == "fan_curve":
+					points = []
+					for pressure, flow in value:
+						point = FanPoint(); point.p_gauge = pressure; point.Q_ambient = flow; points.append(point)
+					params.fan_curve = points
+				elif key in ("p_atm", "T", "R", "Cd", "p_fan_max", "Q_fan_max", "substeps"):
+					setattr(params, key, value)
+				else:
+					raise ValueError(f"Unknown air setting: {key}")
+		sim.adapter = PressureAdapter(sim, mesh, args.columns, args.rows, module_dir=module_dir,
+			prescribed_pressure=args.prescribed_pressure_pa, air_params=params)
 	metadata = {
 		"backend": "C-IPC", "upstream_commit": "9c6cbe3a5bef09a967ca8d420056adfafdf1fc9a",
 		"uncalibrated": True, "height_m": geometry_report["height_m"],
@@ -264,7 +292,10 @@ def main():
 		"floor_height_m": floor_height if args.floor else None, "bending_reference": "flat",
 		"initial_tip_tangent_lean_degrees": 1.0,
 		"initial_perturbation": "smooth centerline bend",
-		"pressure": False, "warning": "Prototype parameters, not measured fabric."
+		"pressure": sim.adapter is not None,
+		"pressure_formulation": "staggered lagged fabric traction" if sim.adapter else None,
+		"air_config": air_config, "prescribed_pressure_pa": args.prescribed_pressure_pa,
+		"warning": "Prototype parameters, not measured fabric."
 	}
 	if reference:
 		native = native_material(material, strain_limit)
@@ -299,6 +330,8 @@ def main():
 	(output / "metadata.json").write_text(json.dumps(metadata, indent=2))
 	initial_barrier_coefficient = sim.kappa_s[0]
 	sim.run()
+	if sim.adapter:
+		(output / "coupling.json").write_text(json.dumps(sim.adapter.records, indent=2))
 	barrier_range = [min([initial_barrier_coefficient] + sim.barrier_coefficients),
 		max([initial_barrier_coefficient] + sim.barrier_coefficients)]
 	metadata.update({
