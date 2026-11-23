@@ -76,6 +76,8 @@ def main():
 	pressure_options = parser.add_mutually_exclusive_group()
 	pressure_options.add_argument("--prescribed-pressure-pa", type=float)
 	pressure_options.add_argument("--air-config", type=Path)
+	pressure_options.add_argument("--air-chain-config", type=Path,
+		help="multi-band axial air chain (air_chain.py); pure Python, no C++ rebuild")
 	parser.add_argument("--air-module-dir", type=Path)
 	args = parser.parse_args()
 	profile = json.loads(args.profile.read_text()) if args.profile else None
@@ -135,6 +137,7 @@ def main():
 		parser.error("extension limit must be finite and greater than 1")
 	upstream = args.upstream.resolve()
 	air_config = json.loads(args.air_config.read_text()) if args.air_config else None
+	chain_config = json.loads(args.air_chain_config.read_text()) if args.air_chain_config else None
 	module_dir = args.air_module_dir.resolve() if args.air_module_dir else upstream.parent / "air-build"
 	output = args.output.resolve()
 	output.mkdir(parents=True, exist_ok=True)
@@ -256,7 +259,12 @@ def main():
 	initial.write_text("\n".join(lines[:len(vertices)] + floor_lines +
 		lines[len(vertices):] + floor_faces) + "\n")
 	sim.load_frame(str(initial))
-	if args.prescribed_pressure_pa is not None or air_config is not None:
+	if chain_config is not None:
+		from air_chain_adapter import AirChainAdapter
+		cap_rows = int(geometry_report.get("profile", {}).get("cap_radial_segments", 0)) \
+			if geometry_report.get("outlet_shape") == "flat_cap" else 0
+		sim.adapter = AirChainAdapter(sim, mesh, args.columns, args.rows, config=chain_config, cap_rows=cap_rows)
+	elif args.prescribed_pressure_pa is not None or air_config is not None:
 		from pressure_adapter import PressureAdapter
 		sys.path.insert(0, str(module_dir))
 		from cipc_air import AirParams, FanPoint
@@ -293,7 +301,9 @@ def main():
 		"initial_tip_tangent_lean_degrees": 1.0,
 		"initial_perturbation": "smooth centerline bend",
 		"pressure": sim.adapter is not None,
-		"pressure_formulation": "staggered lagged fabric traction" if sim.adapter else None,
+		"pressure_formulation": (("axial air chain, implicit gas bands" if chain_config.get("implicit_pressure")
+			else "axial air chain, staggered lagged band traction") if chain_config is not None else "staggered lagged fabric traction") if sim.adapter else None,
+		"air_chain_config": chain_config,
 		"air_config": air_config, "prescribed_pressure_pa": args.prescribed_pressure_pa,
 		"warning": "Prototype parameters, not measured fabric."
 	}

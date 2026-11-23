@@ -1,0 +1,8 @@
+{
+  "comment": "Demonstration air-chain settings; fan values match air-example.json defaults. Not calibrated.",
+  "bands": 8,
+  "p_fan_max": 800.0,
+  "Q_fan_max": 1.5,
+  "Cd_out": 0.6,
+  "Cd_ring": 0.8
+}
