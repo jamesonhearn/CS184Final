@@ -14,8 +14,14 @@ Changes (all additive; with nothing registered C-IPC behaves exactly as before):
     Gas_Band_Count, Gas_Energy_At, Gas_Gradient_At, Clear_Normal_Air,
     Set_Normal_Air, Normal_Air_Count, Normal_Air_Energy_At
 
-A checkout patched by the earlier version (gas bands only) is upgraded in
-place: the header is refreshed and only the normal-air lines are added.
+  * Library/FEM/Shell/IMPLICIT_EULER.h: the two Newton linear solves call
+    Solve_Direct_Gas, which applies the gas bands' rank-one Hessian terms by
+    the Woodbury identity instead of as dense blocks (Set_Gas_Low_Rank(False)
+    restores the dense blocks; same direction up to round-off)
+  * EXPORTER.cpp also gets Set_Gas_Low_Rank, Gas_Low_Rank_Enabled
+
+A checkout patched by an earlier version is upgraded in place: the header is
+refreshed and only the missing lines are added.
 """
 from pathlib import Path
 import shutil
@@ -23,6 +29,15 @@ import sys
 
 MARK = '// Project implicit gas bands'
 MARK_AIR = '// Project normal air terms'
+MARK_SOLVE = '// Project low-rank gas solve'
+SOLVE_BINDINGS = '''	m.def("Set_Gas_Low_Rank", &Set_Gas_Low_Rank);
+	m.def("Gas_Low_Rank_Enabled", &Gas_Low_Rank_Enabled);
+'''
+SOLVE_SITES = (
+	('                bool solverSucceed = Solve_Direct(sysMtr, rhs, sol);\n',
+	 '                bool solverSucceed = Solve_Direct_Gas(sysMtr, rhs, sol); ' + MARK_SOLVE + '\n'),
+	('                            if(!Solve_Direct(sysMtr, rhs, sol)) {\n',
+	 '                            if(!Solve_Direct_Gas(sysMtr, rhs, sol)) { ' + MARK_SOLVE + '\n'))
 AIR_BINDINGS = '''	m.def("Clear_Normal_Air", &Clear_Normal_Air);
 	m.def("Set_Normal_Air", &Set_Normal_Air);
 	m.def("Normal_Air_Count", &Normal_Air_Count);
@@ -101,7 +116,19 @@ def main():
 		anchor = '	m.def("Gas_Gradient_At", &Gas_Gradient_At);\n'
 		s = replace_once(s, anchor, anchor + '    ' + MARK_AIR + '\n' + AIR_BINDINGS, exporter)
 		exporter.write_text(s)
-	print(f'Patched {upstream} for implicit gas bands and normal air terms; rebuild the JGSL target.')
+	euler = shell/'IMPLICIT_EULER.h'
+	s = euler.read_text()
+	if MARK_SOLVE not in s:
+		for plain, gas in SOLVE_SITES:
+			s = replace_once(s, plain, gas, euler)
+		euler.write_text(s)
+
+	s = exporter.read_text()
+	if MARK_SOLVE not in s:
+		anchor = '	m.def("Normal_Air_Energy_At", &Normal_Air_Energy_At);\n'
+		s = replace_once(s, anchor, anchor + '    ' + MARK_SOLVE + '\n' + SOLVE_BINDINGS, exporter)
+		exporter.write_text(s)
+	print(f'Patched {upstream} for implicit gas bands, normal air terms and the low-rank gas solve; rebuild the JGSL target.')
 
 
 if __name__ == '__main__':

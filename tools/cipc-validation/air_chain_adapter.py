@@ -61,6 +61,16 @@ class AirChainAdapter:
 				raise RuntimeError('This configuration needs C-IPC rebuilt after the current patch_cipc_gas.py; missing ' + ', '.join(missing))
 			self.jgsl = JGSL
 			self.jgsl.Clear_Gas_Bands()
+			# Gas-band Hessian: rank-one terms applied by Woodbury in the linear solve
+			# ("low_rank", needs the current patch) or as dense blocks ("dense").
+			mode = config.get('gas_hessian', 'low_rank')
+			if mode not in ('low_rank', 'dense'):
+				raise ValueError('gas_hessian must be "low_rank" or "dense"')
+			if hasattr(JGSL, 'Set_Gas_Low_Rank'):
+				JGSL.Set_Gas_Low_Rank(mode == 'low_rank')
+				self.gas_hessian = mode
+			else:
+				self.gas_hessian = 'dense (JGSL built without the low-rank solve)'
 			if hasattr(JGSL, 'Clear_Normal_Air'):
 				self.jgsl.Clear_Normal_Air()
 		self.records_path = None
@@ -87,14 +97,27 @@ class AirChainAdapter:
 	def positions(self):
 		return np.array([[p[0], p[1], p[2]] for p in self.snapshot(self.sim.X)], dtype=float)
 
-	def restore_loads(self):
+	def restore_loads(self, force=False):
+		if not (force or getattr(self, 'loads_applied', True)):
+			return  # nothing was written since the last restore
 		for i, value in enumerate(self.base):
 			self.sim.bodyForce[i] = value
+		self.loads_applied = False
+
+	def measure(self, x):
+		"""layout.measure with a one-entry cache (end of one step = start of the next)."""
+		cached = getattr(self, '_measure_cache', None)
+		if cached is not None and cached[0].shape == x.shape and np.array_equal(cached[0], x):
+			return cached[1]
+		geometry = self.layout.measure(x)
+		self._measure_cache = (x.copy(), geometry)
+		return geometry
 
 	def reset(self):
 		"""Call only after restoring the mechanical state; recreates ambient air."""
 		x = self.positions()
-		geometry = self.layout.measure(x)
+		self._measure_cache = None
+		geometry = self.measure(x)
 		self.chain = AirChain(self.params, geometry)
 		self.previous_volumes = geometry['volumes']
 		self.previous_x = None
@@ -103,7 +126,7 @@ class AirChainAdapter:
 			self.outside_settings, self.layout, x, geometry['band_lengths'], self.params.rho_atm())
 		self.records = []
 		self.failed = False
-		self.restore_loads()
+		self.restore_loads(force=True)
 
 	def advance(self, dt, advance_mechanics):
 		if self.failed:
@@ -112,7 +135,7 @@ class AirChainAdapter:
 			raise ValueError('Invalid coupling timestep')
 		try:
 			x = self.positions()
-			geometry = self.layout.measure(x)
+			geometry = self.measure(x)
 			record = self.chain.step(geometry, dt, previous_volumes=self.previous_volumes)
 			self.previous_volumes = geometry['volumes']
 			self.restore_loads()
@@ -127,7 +150,7 @@ class AirChainAdapter:
 				if self.normal_air is not None:
 					record['outside_air'] = self.register_normal_air(x, dt, geometry)
 				advance_mechanics(dt)
-				after = self.layout.measure(self.positions())['volumes']
+				after = self.measure(self.positions())['volumes']
 				floor = self.params.min_volume_fraction*self.chain.rest_volumes
 				end = self.chain.m*self.params.R*self.params.T/np.maximum(after, floor)-self.params.p_atm
 				record.update({'end_gauge_pressures_pa': end.tolist(),
@@ -141,6 +164,8 @@ class AirChainAdapter:
 				record.update({'force_norm_sum_n': float(np.linalg.norm(loads, axis=1).sum()),
 					'pressure_state_convention': 'held pre-mechanics geometry; next step reconciles'})
 			record.update({'dt_s': dt, 'band_rows': self.layout.cuts})
+			if self.implicit:
+				record['gas_hessian'] = self.gas_hessian
 			self.records.append(record)
 			self.previous_x, self.previous_dt = x, dt
 			if self.records_path is not None:
@@ -183,6 +208,7 @@ class AirChainAdapter:
 
 	def apply_loads(self, loads):
 		"""bodyForce = base + loads for the fabric vertices (restored after the step)."""
+		self.loads_applied = True
 		for vertex in range(self.count):
 			for axis in range(3):
 				self.sim.bodyForce[3*vertex+axis] = self.base[3*vertex+axis]+loads[vertex, axis]

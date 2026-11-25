@@ -51,7 +51,7 @@ class ChainParams:
 	def from_dict(cls, values):
 		params = cls()
 		for key, value in (values or {}).items():
-			if key in ('bands', 'cap_rows', 'comment', 'implicit_pressure', 'outside_air', 'momentum_flux'):
+			if key in ('bands', 'cap_rows', 'comment', 'implicit_pressure', 'outside_air', 'momentum_flux', 'gas_hessian'):
 				continue
 			if not hasattr(params, key):
 				raise ValueError(f'Unknown air-chain setting: {key}')
@@ -489,14 +489,37 @@ class AirChain:
 			return np.concatenate([rm/scale_m, rq/(np.abs(inertance)*scale_Q/h+1e-30)]) if n > 1 else rm/scale_m
 		z = np.concatenate([m_old, Q_old])
 		r = residual(z)
+		# Finite-difference Jacobian by column groups. In the chain order
+		# m_0, Q_1, m_1, Q_2, ... every residual depends on at most three
+		# consecutive unknowns, so columns three apart never share a row and can
+		# be perturbed together: 3 residual evaluations instead of 2N-1, with the
+		# same differences (each row sees exactly one perturbed column).
+		size = len(z)
+		chain = np.array([2*k for k in range(n)]+[2*j-1 for j in range(1, n)])
+		rows_of = []
+		for c in range(size):
+			if c < n:
+				rows = [c]+([n+c-1] if c >= 1 else [])+([n+c] if c+1 <= n-1 else [])
+			else:
+				j = c-n+1
+				rows = [j-1, j, c]
+			rows_of.append(np.array(rows))
+		groups = [np.flatnonzero(chain % 3 == g) for g in range(3)]
+		mean_m = scale_m.mean()
 		for _ in range(50):
 			if np.abs(r).max() < 1e-11:
 				break
-			J = np.empty((len(z), len(z)))
-			for c in range(len(z)):
-				e = 1e-7*max(abs(z[c]), scale_m.mean() if c < n else scale_Q)
-				zp = z.copy(); zp[c] += e
-				J[:, c] = (residual(zp)-r)/e
+			J = np.zeros((size, size))
+			for group in groups:
+				if not len(group):
+					continue
+				zp = z.copy()
+				steps = np.array([1e-7*max(abs(z[c]), mean_m if c < n else scale_Q) for c in group])
+				zp[group] += steps
+				diff = residual(zp)-r
+				for c, e in zip(group, steps):
+					rows = rows_of[c]
+					J[rows, c] = diff[rows]/e
 			try:
 				step = np.linalg.solve(J, -r)
 			except np.linalg.LinAlgError:

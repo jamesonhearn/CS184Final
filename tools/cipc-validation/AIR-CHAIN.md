@@ -224,3 +224,27 @@ Limits: one force per band (15 cm), spread uniformly, not concentrated on
 the outer wall of a bend; the Coriolis rate is lagged by one step; Bernoulli
 suction on the throat walls is still omitted; the outlet flow law uses
 Cd_out = 0.6, an orifice value (a plain open pipe end is closer to 1).
+
+## Solver speed: low-rank gas bands (2026-11-25)
+
+Each band's gas stiffness is the rank-one term `w mRT/Vt^2 n n^T`. Adding it
+as a dense block put ~(3 x band vertices)^2 entries per band into C-IPC's
+sparse matrix every Newton iteration (about 1.3 million for 20 bands on the
+10 ft mesh), which then had to be assembled and factorized. The patch now
+stores `u_k = sqrt(w mRT/Vt^2) n_k` instead and solves `(K + U U^T) x = b` by
+the Sherman-Morrison-Woodbury identity: factor only the sparse cloth matrix K,
+solve `K [z Y] = [b U]` with one factorization, then
+`x = z - Y (I + U^T Y)^-1 U^T z` (a 20 x 20 dense solve). The Newton direction
+is the same up to round-off; `"gas_hessian": "dense"` restores the old blocks
+for comparison. Works with both the Eigen and the CHOLMOD builds.
+
+Container check (CHOLMOD, -O1, 2 threads, 10 ft open tube, 20 bands, outside
+air and momentum, 6 frames): identical Newton iteration count (218), final
+positions equal to the 7 digits the .obj files store, matrix assembly 36 -> 11
+ms and linear solve 37 -> 15 ms per iteration, whole run 46.3 s -> 31.5 s
+(1.47x).
+
+Python side: the implicit air step builds its finite-difference Jacobian by
+column groups (3 residual evaluations instead of 2N-1; bitwise-identical
+result), the adapter reuses the end-of-step geometry measurement at the start
+of the next step, and skips restoring bodyForce when nothing was written.

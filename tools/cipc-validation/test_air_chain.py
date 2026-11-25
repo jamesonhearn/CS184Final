@@ -551,6 +551,35 @@ class Adapter(unittest.TestCase):
 		self.assertLess(info['momentum_net_force_n'][0], -1e-4)
 		self.assertEqual(sim.bodyForce, base)  # restored after each step
 
+	def test_gas_hessian_mode_is_passed_to_the_solver(self):
+		x, faces = cylinder(columns=8, rows=9, height=1.0)
+		calls = []
+		fake = types.ModuleType('JGSL')
+		fake.surface_positions = lambda X: [list(p) for p in X]
+		fake.StdVectorXi = list
+		fake.StdVectorXd = list
+		fake.Clear_Gas_Bands = lambda: None
+		fake.Add_Gas_Band = lambda *args: None
+		fake.Set_Gas_Low_Rank = lambda on: calls.append(on)
+		sys.modules['JGSL'] = fake
+		from air_chain_adapter import AirChainAdapter
+		class Sim:
+			pass
+		sim = Sim()
+		sim.X = x.tolist()
+		sim.bodyForce = [0.0, -0.1, 0.0]*len(sim.X)
+		with tempfile.TemporaryDirectory() as tmp:
+			mesh = Path(tmp)/'tube.obj'
+			mesh.write_text(''.join(f'f {a+1} {b+1} {c+1}\n' for a, b, c in faces))
+			a = AirChainAdapter(sim, mesh, 8, 9, config={'bands': 4, 'implicit_pressure': True})
+			b = AirChainAdapter(sim, mesh, 8, 9, config={'bands': 4, 'implicit_pressure': True, 'gas_hessian': 'dense'})
+			with self.assertRaises(ValueError):
+				AirChainAdapter(sim, mesh, 8, 9, config={'bands': 4, 'implicit_pressure': True, 'gas_hessian': 'sparse'})
+			a.advance(1/240, lambda dt: None)
+		self.assertEqual(calls[:2], [True, False])
+		self.assertEqual(a.records[-1]['gas_hessian'], 'low_rank')
+		self.assertEqual(b.gas_hessian, 'dense')
+
 
 if __name__ == '__main__':
 	unittest.main(verbosity=2)

@@ -10,6 +10,13 @@
 // air mass held fixed during the structural step.
 //   gradient  dE/dx_j = (p_atm - mRT/Vt) n_j = -p_gauge(Vt) n_j   (the pressure load)
 //   Hessian   mRT/Vt^2 n_i n_j^T                                  (rank one, PSD)
+//
+// Low-rank solve (default): instead of adding each band's dense block to the
+// sparse matrix, the Hessian step stores u_k = sqrt(w mRT/Vt^2) n_k (Dirichlet
+// rows zero) and Solve_Direct_Gas solves (K + U U^T) x = b with the
+// Sherman-Morrison-Woodbury identity: factor only the sparse K, solve K [z Y] =
+// [b U], then x = z - Y (I + U^T Y)^-1 U^T z. Same Newton direction up to
+// round-off, without ~(band size)^2 matrix entries per band.
 // So the stiff gas-volume response is implicit; only the load directions lag.
 // With no bands registered every function is a no-op.
 
@@ -17,7 +24,9 @@
 #include <stdexcept>
 #include <vector>
 #include <Eigen/Sparse>
+#include <Eigen/Dense>
 #include <Math/VECTOR.h>
+#include <Math/DIRECT_SOLVER.h>
 
 namespace JGSL {
 
@@ -103,11 +112,52 @@ void Compute_Gas_Gradient(MESH_NODE<T, dim>& X, const std::vector<bool>& DBCb, T
     }
 }
 
+struct GAS_LOW_RANK {
+    bool enabled = true;
+    std::vector<double> U;  // column-major, rows x cols
+    int rows = 0, cols = 0;
+};
+
+inline GAS_LOW_RANK& Gas_Low_Rank() {
+    static GAS_LOW_RANK state;
+    return state;
+}
+
+inline void Set_Gas_Low_Rank(bool enabled) {
+    Gas_Low_Rank().enabled = enabled;
+    Gas_Low_Rank().U.clear();
+    Gas_Low_Rank().cols = 0;
+}
+
+inline bool Gas_Low_Rank_Enabled() { return Gas_Low_Rank().enabled; }
+
 template <class T, int dim>
 void Compute_Gas_Hessian(MESH_NODE<T, dim>& X, const std::vector<bool>& DBCb, T w,
     std::vector<Eigen::Triplet<T>>& triplets)
 {
+    GAS_LOW_RANK& lowRank = Gas_Low_Rank();
+    lowRank.U.clear();
+    lowRank.cols = 0;
+    lowRank.rows = X.size * dim;
     if constexpr (dim != 3) {
+        return;
+    }
+    if (lowRank.enabled) {
+        for (const auto& band : Gas_Bands()) {
+            const T V = Gas_Band_Volume(band, X);
+            if (!(V > 0)) continue;
+            const double scale = std::sqrt(double(w * band.mRT / (V * V)));
+            const size_t start = lowRank.U.size();
+            lowRank.U.resize(start + size_t(lowRank.rows), 0.0);
+            for (size_t i = 0; i < band.vert.size(); ++i) {
+                const int v = band.vert[i];
+                if (DBCb[v]) continue;
+                for (int a = 0; a < dim; ++a) {
+                    lowRank.U[start + size_t(v) * dim + a] += scale * band.n[3 * i + a];
+                }
+            }
+            ++lowRank.cols;
+        }
         return;
     }
     for (const auto& band : Gas_Bands()) {
@@ -133,6 +183,104 @@ void Compute_Gas_Hessian(MESH_NODE<T, dim>& X, const std::vector<bool>& DBCb, T 
             }
         }
     }
+}
+
+// Factor sysMtr once and solve it for `cols` right-hand sides (column-major).
+template <class T>
+bool Solve_Direct_Multi(CSR_MATRIX<T>& sysMtr, std::vector<double>& B, int cols, std::vector<double>& Xout)
+{
+    const int n = int(sysMtr.Get_Matrix().rows());
+    Xout.assign(size_t(n) * cols, 0.0);
+#ifdef CHOLMOD_DIRECT_SOLVER
+    cholmod_common cm;
+    cholmod_start(&cm);
+    cholmod_sparse* A = cholmod_allocate_sparse(n, sysMtr.Get_Matrix().cols(), sysMtr.Get_Matrix().nonZeros(),
+        true, true, -1, CHOLMOD_REAL, &cm);
+    void* Ax = A->x;
+    void* Ap = A->p;
+    void* Ai = A->i;
+    A->i = sysMtr.Get_Matrix().innerIndexPtr();
+    A->p = sysMtr.Get_Matrix().outerIndexPtr();
+    A->x = sysMtr.Get_Matrix().valuePtr();
+    cholmod_factor* L = cholmod_analyze(A, &cm);
+    cholmod_factorize(A, L, &cm);
+    bool ok = cm.status != CHOLMOD_NOT_POSDEF;
+    if (ok) {
+        cholmod_dense* b = cholmod_allocate_dense(n, cols, n, CHOLMOD_REAL, &cm);
+        void* bx = b->x;
+        b->x = B.data();
+        cholmod_dense* x = cholmod_solve(CHOLMOD_A, L, b, &cm);
+        ok = x != nullptr;
+        if (ok) {
+            std::memcpy(Xout.data(), x->x, sizeof(double) * Xout.size());
+            cholmod_free_dense(&x, &cm);
+        }
+        b->x = bx;
+        cholmod_free_dense(&b, &cm);
+    }
+    A->i = Ai;
+    A->p = Ap;
+    A->x = Ax;
+    cholmod_free_sparse(&A, &cm);
+    cholmod_free_factor(&L, &cm);
+    cholmod_finish(&cm);
+    return ok;
+#else
+    Eigen::SimplicialLDLT<Eigen::SparseMatrix<T>> solver;
+    solver.compute(sysMtr.Get_Matrix());
+    if (solver.info() != Eigen::Success) {
+        printf("Eigen::SimplicialLDLT factorization failed\n");
+        return false;
+    }
+    Eigen::Map<Eigen::MatrixXd> Bm(B.data(), n, cols);
+    Eigen::MatrixXd Xm = solver.solve(Bm);
+    if (solver.info() != Eigen::Success) {
+        printf("Eigen::SimplicialLDLT back solve failed\n");
+        return false;
+    }
+    std::memcpy(Xout.data(), Xm.data(), sizeof(double) * Xout.size());
+    return true;
+#endif
+}
+
+// Newton direction with the gas bands' rank-one terms applied by Woodbury
+// (see the top of this file). Falls back to the plain solve when no low-rank
+// terms were stored by the last Hessian evaluation.
+template <class T>
+bool Solve_Direct_Gas(CSR_MATRIX<T>& sysMtr, const std::vector<T>& rhs, std::vector<T>& sol)
+{
+    GAS_LOW_RANK& lowRank = Gas_Low_Rank();
+    const int n = int(sysMtr.Get_Matrix().rows());
+    if (!lowRank.enabled || lowRank.cols == 0) {
+        return Solve_Direct(sysMtr, rhs, sol);
+    }
+    if (lowRank.rows != n || int(rhs.size()) != n) {
+        printf("Gas low-rank solve: dimension mismatch\n");
+        return false;
+    }
+    const int m = lowRank.cols;
+    std::vector<double> B(size_t(n) * (m + 1));
+    for (int i = 0; i < n; ++i) B[i] = double(rhs[i]);
+    std::memcpy(B.data() + n, lowRank.U.data(), sizeof(double) * size_t(n) * m);
+    std::vector<double> Xs;
+    if (!Solve_Direct_Multi(sysMtr, B, m + 1, Xs)) {
+        return false;
+    }
+    Eigen::Map<const Eigen::MatrixXd> U(lowRank.U.data(), n, m);
+    Eigen::Map<const Eigen::VectorXd> z(Xs.data(), n);
+    Eigen::Map<const Eigen::MatrixXd> Y(Xs.data() + n, n, m);
+    Eigen::MatrixXd S = Eigen::MatrixXd::Identity(m, m) + U.transpose() * Y;
+    S = 0.5 * (S + S.transpose());
+    Eigen::LDLT<Eigen::MatrixXd> small(S);
+    if (small.info() != Eigen::Success || !small.isPositive()) {
+        printf("Gas low-rank solve: capacitance matrix not SPD\n");
+        return false;
+    }
+    const Eigen::VectorXd c = small.solve(U.transpose() * z);
+    const Eigen::VectorXd x = z - Y * c;
+    sol.resize(n);
+    for (int i = 0; i < n; ++i) sol[i] = T(x[i]);
+    return true;
 }
 
 // ---------------------------------------------------------------------------
