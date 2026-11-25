@@ -248,3 +248,23 @@ Python side: the implicit air step builds its finite-difference Jacobian by
 column groups (3 residual evaluations instead of 2N-1; bitwise-identical
 result), the adapter reuses the end-of-step geometry measurement at the start
 of the next step, and skips restoring bodyForce when nothing was written.
+
+## Throat loss fix and folded-band volumes (2026-11-25)
+
+Bug: the throat law charged a sharp-orifice (Cd = 0.8) Borda-Carnot loss at
+every ring, including unconstricted ones, so a straight open tube lost a
+fictitious (0.25/A)^2 Q^2/(2 rho) per ring. Measured in the 220 Pa runs: 36 Pa
+of the 48 Pa drop along the tube at 20 bands and 77 Pa of 97 Pa at 64 bands
+were this term (real Darcy friction: ~5-7 Pa). It grew with band count, left
+the upper tube under-pressured, and made a uniformly flattened passage pay an
+orifice loss at every ring. Now Cc = Cd + (1 - Cd) sigma^3 (sigma = A_j /
+A_tube): no vena contracta for an open ring, sharp-orifice Borda for a small
+opening, the same coefficient the momentum term uses. Friction uses the
+hydraulic diameter 4 A / P with the controlling ring's fabric perimeter, so a
+flattened slot pays slot friction. Container check (64 bands, straight phase):
+pressure drop along the tube ~12 Pa (was ~97 Pa), top pressure ~100-125 Pa
+(was ~67 Pa) at ~0.64 m^3/s.
+
+A band folded back through its own end plane can give a negative closed
+volume; measure() now falls back to the frustum of its end rings there and
+records `volume_fallbacks`.

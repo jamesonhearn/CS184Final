@@ -7,10 +7,16 @@ Reduced 1D model, deliberately small:
   * Each interior ring j (between bands j-1 and j) carries a mass flow Q_j with
     its own momentum (inertance) equation
         I_j dQ_j/dt = (p_{j-1} - p_j) - K_j Q_j |Q_j|
-        K_j = (1/(Cd A_j) - 1/A_tube)^2 / (2 rho)      (Borda-Carnot loss)
+        K_j = [(1/(Cc A_j) - 1/A_tube)^2 + (f s_j / D_h) / A_tube^2] / (2 rho)
+    (Borda-Carnot expansion loss from the vena contracta, plus Darcy friction),
     where A_j is the throat area (the narrowest ring between the two bands'
-    mid rings) and A_tube the local mean tube section. An open ring costs (almost) nothing; a kinked ring shrinks
-    A_j, the jet loss grows like 1/A_j^2, and Q_j chokes. Pressure lives in bands and flow on rings (staggered),
+    mid rings), A_tube the local mean tube section, Cc = Cd + (1 - Cd) sigma^3
+    a Weisbach-type contraction coefficient (sigma = A_j / A_tube), and D_h =
+    4 A_tube / P the hydraulic diameter with P the ring's fabric perimeter. An
+    unconstricted ring (sigma = 1) has no vena contracta and costs only wall
+    friction; a kinked ring shrinks A_j, the jet loss grows like 1/A_j^2, and
+    Q_j chokes. A uniformly flattened passage pays friction on its small
+    hydraulic diameter, not an orifice loss at every ring. Pressure lives in bands and flow on rings (staggered),
     so an alternating band-pressure pattern drives flow and cannot hide.
   * Band 0 takes the fan inflow; the top band discharges through the outlet.
     Both boundary laws match air_model/src/air_chamber.cpp.
@@ -210,11 +216,13 @@ class TubeLayout:
 			ring_area[row] = float(np.linalg.norm(area))
 			ring_center[row] = center
 			ring_normal[row] = area
-		throats, throat_rows, nonplanar = [], [], []
+		throats, throat_rows, nonplanar, perimeters = [], [], [], []
 		for window in windows:
 			row = min(window, key=lambda r: ring_area[r])
 			throats.append(ring_area[row])
 			throat_rows.append(row)
+			ring_points = x[self.ring(row)]
+			perimeters.append(float(np.linalg.norm(np.roll(ring_points, -1, axis=0)-ring_points, axis=1).sum()))
 			# Out-of-plane spread of the controlling ring relative to its size. The
 			# vector area is the exact open area of a planar ring; a strongly
 			# nonplanar ring (folded through the ring itself) makes it approximate.
@@ -226,6 +234,15 @@ class TubeLayout:
 			nonplanar.append(spread)
 		throats = np.array(throats)
 		mids = [ring_center[r] for r in self.mid_rows]
+		# A band folded back through one of its own end planes makes the closed
+		# planar-cap volume meaningless (it can even go negative). Fall back to
+		# the frustum of its two end rings there, and count the fallbacks.
+		fallbacks = 0
+		for k in range(self.count):
+			if volumes[k] <= 0:
+				lo, hi = self.cuts[k], self.cuts[k+1]
+				volumes[k] = 0.5*(ring_area[lo]+ring_area[hi])*float(np.linalg.norm(ring_center[hi]-ring_center[lo]))
+				fallbacks += 1
 		# Flow direction at each face for the momentum (turning) force: the discrete
 		# centerline through base ring centre, band mid-ring centres and outlet ring
 		# centre. Ring-plane tilt is not used (a tilted or sheared ring does not
@@ -252,7 +269,8 @@ class TubeLayout:
 		return {'volumes': volumes, 'throat_areas': throats, 'throat_spacing': spacing,
 			'band_lengths': lengths, 'outlet_area': ring_area[self.cuts[-1]],
 			'inlet_area': ring_area[self.cuts[0]], 'throat_rows': throat_rows,
-			'throat_nonplanarity': np.array(nonplanar), 'flow_directions': flow_directions, 'band_axes': band_axes}
+			'throat_nonplanarity': np.array(nonplanar), 'flow_directions': flow_directions, 'band_axes': band_axes,
+			'throat_perimeters': np.array(perimeters), 'volume_fallbacks': fallbacks}
 
 	def row_band(self, row):
 		"""Band that owns mesh row `row` (boundary rings go to the band above)."""
@@ -455,7 +473,14 @@ class AirChain:
 			outflow = inflow-net
 		return mass, inflow, outflow
 
-	def _implicit_step(self, V, A, inertance, tube, friction, h, outlet_area):
+	def throat_loss(self, A, tube, friction):
+		"""K_j * 2 rho: contraction/expansion loss plus friction (see module doc)."""
+		P = self.P
+		sigma = np.clip(A/tube, 0.0, 1.0)
+		cc = P.Cd_ring+(1-P.Cd_ring)*sigma**3
+		return np.maximum(1/(cc*A)-1/tube, 0.0)**2+friction/tube**2
+
+	def _implicit_step(self, V, A, inertance, tube, loss, h, outlet_area):
 		"""One backward-Euler step for band masses and ring flows (Newton).
 
 		Unknowns z = [m_0..m_{N-1}, Q_1..Q_{N-1}], all evaluated at the new time:
@@ -483,7 +508,7 @@ class AirChain:
 				flow[:-1] -= Q
 				flow[1:] += Q
 				rho = 0.5*(m[:-1]/V[:-1]+m[1:]/V[1:])
-				k = (np.maximum(1/(P.Cd_ring*A)-1/tube, 0.0)**2+friction/tube**2)/(2*rho)
+				k = loss/(2*rho)
 				rq = inertance*(Q-Q_old)/h-(p[:-1]-p[1:])+k*Q*np.abs(Q)
 			rm = m-m_old-h*flow
 			return np.concatenate([rm/scale_m, rq/(np.abs(inertance)*scale_Q/h+1e-30)]) if n > 1 else rm/scale_m
@@ -569,15 +594,22 @@ class AirChain:
 		mass_in = mass_out = 0.0
 		self.inertance = inertance
 		tube = 0.5*(mean_area[:-1]+mean_area[1:]) if len(V) > 1 else np.zeros(0)
-		hydraulic = 2*np.sqrt(tube/math.pi)
-		friction = P.friction_factor*spacing/hydraulic if len(V) > 1 else np.zeros(0)
+		if len(V) > 1:
+			# Hydraulic diameter 4A/P with the fabric perimeter of the controlling ring:
+			# the tube diameter when round, the slot gap scale when flattened.
+			perimeter = np.asarray(geometry.get('throat_perimeters', 2*np.sqrt(math.pi*tube)), dtype=float)
+			hydraulic = np.maximum(4*tube/np.maximum(perimeter, 1e-9), 1e-6)
+			friction = P.friction_factor*spacing/hydraulic
+		else:
+			friction = np.zeros(0)
+		loss = self.throat_loss(A, tube, friction) if len(V) > 1 else np.zeros(0)
 		peak = 0.0
 		if P.integrator == 'implicit':
 			substeps = int(P.implicit_substeps)
 			h = dt/substeps
 			for s in range(substeps):
 				V = V_start+(s+1)/substeps*(V_end-V_start)
-				inflow, outflow, top = self._implicit_step(V, A, inertance, tube, friction, h, geometry['outlet_area'])
+				inflow, outflow, top = self._implicit_step(V, A, inertance, tube, loss, h, geometry['outlet_area'])
 				peak = max(peak, top)
 				mass_in += h*inflow
 				mass_out += h*outflow
@@ -591,7 +623,7 @@ class AirChain:
 			p = self.gauge(self.m, V)
 			if len(self.Q):
 				upstream = np.where(self.Q >= 0, rho[:-1], rho[1:])
-				k_loss = (np.maximum(1/(P.Cd_ring*A)-1/tube, 0.0)**2+friction/tube**2)/(2*upstream)
+				k_loss = loss/(2*upstream)
 				# Explicit pressure drive, implicit (linearized) throat loss.
 				self.Q = (self.Q+h*(p[:-1]-p[1:])/inertance)/(1+h*k_loss*np.abs(self.Q)/inertance)
 			through = np.zeros(len(self.m))
@@ -619,6 +651,7 @@ class AirChain:
 		return {'gauge_pressures_pa': p.tolist(), 'ring_mass_flows_kg_s': self.Q.tolist(),
 			'throat_areas_m2': np.asarray(geometry['throat_areas']).tolist(),
 			'throat_rows': list(geometry.get('throat_rows', [])),
+			'volume_fallbacks': int(geometry.get('volume_fallbacks', 0)),
 			'throat_nonplanarity': np.asarray(geometry.get('throat_nonplanarity', [])).tolist(),
 			'band_volumes_m3': np.asarray(geometry['volumes']).tolist(),
 			'outlet_area_m2': float(geometry['outlet_area']), 'substeps': substeps,

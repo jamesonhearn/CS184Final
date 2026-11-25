@@ -89,6 +89,17 @@ class Geometry(unittest.TestCase):
 		others = [i for i in range(len(g['throat_areas'])) if i != j]
 		np.testing.assert_allclose(g['throat_areas'][others], rest['throat_areas'][others], rtol=1e-9)
 
+	def test_band_folded_through_its_end_plane_falls_back_to_frustum(self):
+		x, faces = cylinder()
+		layout = TubeLayout(16, 25, faces, bands=6)
+		honest = layout.band_volume
+		layout.band_volume = lambda xx, k: -1.0 if k == 2 else honest(xx, k)
+		g = layout.measure(x)
+		self.assertEqual(g['volume_fallbacks'], 1)
+		self.assertGreater(g['volumes'][2], 0)
+		ref = TubeLayout(16, 25, faces, bands=6).measure(x)['volumes'][2]
+		self.assertLess(abs(g['volumes'][2]-ref)/ref, 0.05)  # frustum ~ true volume for a straight band
+
 	def test_band_load_vectors_match_pressure_loads(self):
 		x, faces = cylinder()
 		x[:, 0] += 0.02*np.sin(3*x[:, 1])  # bent, non-uniform shape
@@ -123,6 +134,35 @@ class Dynamics(unittest.TestCase):
 	def setUp(self):
 		self.x, self.faces = cylinder()
 		self.params = ChainParams.from_dict({'p_fan_max': 400.0, 'Q_fan_max': 0.3})
+
+	def test_open_rings_cost_only_friction_and_pinches_approach_borda(self):
+		x, faces = cylinder()
+		layout = TubeLayout(16, 25, faces, bands=6)
+		chain = AirChain(ChainParams(), layout.measure(x))
+		tube = np.array([0.07, 0.07, 0.07])
+		friction = np.array([0.01, 0.01, 0.01])
+		A = np.array([0.07, 0.035, 0.0007])
+		loss = chain.throat_loss(A, tube, friction)
+		self.assertAlmostEqual(loss[0], 0.01/0.07**2)  # open ring: friction only, no vena contracta
+		cd = ChainParams().Cd_ring
+		borda_sharp = (1/(cd*0.0007)-1/0.07)**2
+		self.assertLess(abs(loss[2]-0.01/0.07**2-borda_sharp)/borda_sharp, 1e-4)
+		cc = cd+(1-cd)*0.5**3
+		self.assertAlmostEqual(loss[1], (1/(cc*0.035)-1/0.07)**2+0.01/0.07**2)
+
+	def test_straight_tube_pressure_drop_does_not_grow_with_band_count(self):
+		drops = []
+		for bands in (6, 12):
+			x, faces = cylinder()
+			layout = TubeLayout(16, 25, faces, bands=bands)
+			P = ChainParams(integrator='implicit', p_fan_max=200.0, Q_fan_max=0.5)
+			g = layout.measure(x)
+			chain = AirChain(P, g)
+			for _ in range(400):
+				r = chain.step(g, 1/240)
+			drops.append(r['gauge_pressures_pa'][0]-r['gauge_pressures_pa'][-1])
+		self.assertLess(abs(drops[0]-drops[1]), 0.15*max(drops)+0.5)
+
 
 	def test_mass_is_conserved_to_roundoff(self):
 		layout = TubeLayout(16, 25, self.faces, bands=8)
