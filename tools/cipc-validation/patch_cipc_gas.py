@@ -4,18 +4,30 @@ Idempotent; run after build.sh has patched/cloned upstream, then rebuild JGSL:
     python3 tools/cipc-validation/patch_cipc_gas.py out/cipc/upstream
     cmake --build out/cipc/build --target JGSL --parallel 2
 
-Changes (all additive; with no bands registered C-IPC behaves exactly as before):
+Changes (all additive; with nothing registered C-IPC behaves exactly as before):
   * Library/FEM/Shell/GAS_BANDS.h  (new; copied from cipc_gas_bands/)
   * Library/FEM/Shell/INC_POTENTIAL.h: include + one call each in energy,
-    gradient and Hessian, weighted like the other forces (h^2, or 1 if static)
+    gradient and Hessian for the gas bands, weighted like the other forces
+    (h^2, or 1 if static), and for the normal air terms (added mass, drag),
+    weighted like the inertia term (1, or 0 if static)
   * Library/EXPORTER.cpp: Python bindings Clear_Gas_Bands, Add_Gas_Band,
-    Gas_Band_Count, Gas_Energy_At, Gas_Gradient_At
+    Gas_Band_Count, Gas_Energy_At, Gas_Gradient_At, Clear_Normal_Air,
+    Set_Normal_Air, Normal_Air_Count, Normal_Air_Energy_At
+
+A checkout patched by the earlier version (gas bands only) is upgraded in
+place: the header is refreshed and only the normal-air lines are added.
 """
 from pathlib import Path
 import shutil
 import sys
 
 MARK = '// Project implicit gas bands'
+MARK_AIR = '// Project normal air terms'
+AIR_BINDINGS = '''	m.def("Clear_Normal_Air", &Clear_Normal_Air);
+	m.def("Set_Normal_Air", &Set_Normal_Air);
+	m.def("Normal_Air_Count", &Normal_Air_Count);
+	m.def("Normal_Air_Energy_At", &Normal_Air_Energy_At);
+'''
 
 
 def replace_once(text, old, new, path):
@@ -70,7 +82,26 @@ def main():
 	m.def("Gas_Gradient_At", &Gas_Gradient_At);
 ''' + anchor, exporter)
 		exporter.write_text(s)
-	print(f'Patched {upstream} for implicit gas bands; rebuild the JGSL target.')
+
+	s = potential.read_text()
+	if MARK_AIR not in s:
+		calls = (
+			('        if (!Compute_Gas_Energy(X, staticSolve ? T(1) : h * h, value)) { return false; } ',
+			 '        Compute_Normal_Air_Energy(X, staticSolve ? T(0) : T(1), value); '),
+			('        Compute_Gas_Gradient(X, DBCb, staticSolve ? T(1) : h * h, nodeAttr); ',
+			 '        Compute_Normal_Air_Gradient(X, DBCb, staticSolve ? T(0) : T(1), nodeAttr); '),
+			('        Compute_Gas_Hessian(X, DBCb, staticSolve ? T(1) : h * h, triplets); ',
+			 '        Compute_Normal_Air_Hessian<T, dim>(DBCb, staticSolve ? T(0) : T(1), triplets); '))
+		for gas, air in calls:
+			s = replace_once(s, gas + MARK + '\n', gas + MARK + '\n' + air + MARK_AIR + '\n', potential)
+		potential.write_text(s)
+
+	s = exporter.read_text()
+	if MARK_AIR not in s:
+		anchor = '	m.def("Gas_Gradient_At", &Gas_Gradient_At);\n'
+		s = replace_once(s, anchor, anchor + '    ' + MARK_AIR + '\n' + AIR_BINDINGS, exporter)
+		exporter.write_text(s)
+	print(f'Patched {upstream} for implicit gas bands and normal air terms; rebuild the JGSL target.')
 
 
 if __name__ == '__main__':

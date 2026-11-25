@@ -21,8 +21,11 @@ the main working tree is not used here.
 
 * Pressure in bands and flow on rings (staggered): an alternating band-pressure
   pattern drives ring flow, so the checkerboard mode cannot hide.
-* Throat area `A_j` is the magnitude of the ring loop's vector area; it never
-  throws on folded rings (the C++ `openingArea` rejects non-star-shaped rings).
+* Throat area `A_j` is the smallest ring vector area among the rings between
+  the two neighbouring bands' mid rings (every ring the flow must pass). It
+  never throws on folded rings (the C++ `openingArea` rejects non-star-shaped
+  rings). Records name the controlling ring (`throat_rows`) and its
+  out-of-plane spread (`throat_nonplanarity`).
 * Band volumes close each band with planar fans on its two rings.
 * End bands use backward Euler with bisection (as `AirChamber`); interior flows
   use semi-implicit stepping with acoustic substeps. Mass balance is exact to
@@ -36,9 +39,11 @@ double counting the pressure force.
 
 ## Limits (state these in any write-up)
 
-1D plug flow; isothermal; ring vector area is a rough throat measure once a
-ring folds (a fold between rings is only seen by the band volume); loads lag
-one structural step; parameters are demonstration values, not calibrated.
+1D plug flow; isothermal; a ring's vector area is its exact open area only
+while the ring stays planar (a ring folded out of its own plane is
+approximate; check `throat_nonplanarity`); band air mass is fixed during each
+structural step; parameters are demonstration values, not calibrated. With
+`outside_air`, see the limits in that section.
 
 ## Use
 
@@ -117,3 +122,55 @@ integrator rings at 1.5x). Fan and outlet laws get a linear core below ~1 Pa
 p_fan_max 200 Pa the coupled step-to-step pressure jitter fell from max
 2.3 kPa to 0.14 kPa and peak pressure from 2.5 kPa to 0.32 kPa.
 `air-chain-implicit.json` now selects it.
+
+## Accuracy update (2026-11-24): kink resolution and outside air
+
+Goal: add missing physics, not tune toward folding. Nothing here has a fitted
+coefficient; the remaining inputs are a literature drag coefficient and the
+estimated fan values.
+
+**Kink resolution.** A kink only builds pressure upstream if it separates two
+pressure regions. With 8 bands on the 10 ft tube each band (38 cm) is longer
+than the 0.30 m diameter, so a mid-band kink had equal pressure on both sides.
+`air-chain-accuracy.json` uses 20 bands (~15 cm, half a diameter). The throat
+measure now takes the narrowest ring between pressure nodes, so a pinch
+anywhere along the flow path chokes it (previously only the one ring at the
+band cut counted). Keep `min_area_fraction` near zero: a near-seal at a kink
+is physical; vary it only as a sensitivity check.
+
+**Outside air** (`"outside_air"`, implicit mode, needs the current
+`patch_cipc_gas.py` and a JGSL rebuild; physics in `normal_air.py`):
+
+| Term | Per vertex, along the wall normal | Basis |
+|---|---|---|
+| Internal added mass | `rho_band * sqrt(section/pi) * A` | air inside moves with a sideways-moving tube; section = band volume / rest band length |
+| External added mass | `rho_atm * r_rest * A` | 2D potential flow, cylinder translation (`rho pi r^2` per length) |
+| Drag | `f = -1/2 rho_atm (0.75 C_d) abs(v_n) v_n A` | gives cylinder drag `1/2 rho C_d v^2 2r` for translation; `C_d = 1.2` |
+
+For the 10 ft tube the fabric is ~0.039 kg/m, the internal and external air
+add ~0.088 kg/m each (sideways). C-IPC gets `1/2 k (n.x - t)^2` per vertex
+(`k = m_a + h b`), the backward-Euler form of `(m + m_a) a_n = F_n - b v_n`,
+with a constant PSD Hessian. Checks: a free-falling sheet in C-IPC with
+`m_a = m` falls at exactly g/2 and with drag matches the backward-Euler
+recursion to 1e-12; the unit tests recover the cylinder's translational added
+mass and drag within 2% on a 64-column mesh.
+
+Limits of the outside-air terms: the normal-only lumping is exact for
+sideways translation and overestimates higher circumferential (ovalling,
+kinking) modes by their mode number n; external added mass uses the rest
+radius even when the tube flattens; drag is local and quasi-steady (no wake,
+vortex shedding, wind, ground effect or skin friction); drag magnitude is
+frozen at the start of each step.
+
+Setup (rerun the patch script; it upgrades an already-patched checkout):
+
+    python3 tools/cipc-validation/patch_cipc_gas.py out/cipc/upstream
+    cmake --build out/cipc/build --target JGSL --parallel 2
+    python3 tools/cipc-validation/test_air_chain.py
+    python3 tools/cipc-validation/check_normal_air.py --upstream out/cipc/upstream
+
+`check_normal_air.py` runs the compiled term on a free-falling sheet and
+compares against the exact backward-Euler answers (fails loudly if JGSL was
+not rebuilt). `tube.py` now streams each step's air record to `coupling.jsonl`;
+`render_air_chain.py` falls back to it, so a cancelled run can be rendered up
+to its last completed step.

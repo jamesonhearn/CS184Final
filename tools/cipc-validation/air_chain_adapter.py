@@ -8,11 +8,20 @@ Implicit mode (config "implicit_pressure": true; needs C-IPC patched with
 patch_cipc_gas.py): advance the air, then register each band's mass, volume
 and load directions with C-IPC as an isothermal gas energy, so the native
 solve sees pressure respond to its own volume change. No bodyForce loads.
+
+Outside air (config "outside_air": {...}; implicit mode only, needs the same
+patch): air added mass and normal drag on every wall vertex, registered with
+C-IPC as quadratic per-vertex terms (normal_air.py has the physics).
+
+Records stream to `records_path` (JSON lines) when it is set, so a cancelled
+run keeps its air history.
 """
 import math
 from pathlib import Path
 import numpy as np
+import json
 from air_chain import AirChain, ChainParams, TubeLayout
+from normal_air import NormalAir
 
 
 class AirChainAdapter:
@@ -33,14 +42,22 @@ class AirChainAdapter:
 			cap_rows=config.get('cap_rows', cap_rows))
 		self.params = ChainParams.from_dict(config)
 		self.implicit = bool(config.get('implicit_pressure', False))
+		self.outside_settings = config.get('outside_air')
+		if self.outside_settings is not None and not self.implicit:
+			raise ValueError('outside_air needs "implicit_pressure": true (it is an implicit C-IPC term)')
 		if self.implicit:
 			import JGSL
-			missing = [name for name in ('Clear_Gas_Bands', 'Add_Gas_Band', 'StdVectorXi', 'StdVectorXd')
-				if not hasattr(JGSL, name)]
+			needed = ['Clear_Gas_Bands', 'Add_Gas_Band', 'StdVectorXi', 'StdVectorXd']
+			if self.outside_settings is not None:
+				needed += ['Clear_Normal_Air', 'Set_Normal_Air']
+			missing = [name for name in needed if not hasattr(JGSL, name)]
 			if missing:
-				raise RuntimeError('implicit_pressure needs C-IPC rebuilt after patch_cipc_gas.py; missing ' + ', '.join(missing))
+				raise RuntimeError('This configuration needs C-IPC rebuilt after the current patch_cipc_gas.py; missing ' + ', '.join(missing))
 			self.jgsl = JGSL
 			self.jgsl.Clear_Gas_Bands()
+			if hasattr(JGSL, 'Clear_Normal_Air'):
+				self.jgsl.Clear_Normal_Air()
+		self.records_path = None
 		self.base = list(sim.bodyForce)
 		if len(self.base) < 3*self.count:
 			raise ValueError('C-IPC bodyForce is shorter than the fabric nodal force vector')
@@ -58,9 +75,13 @@ class AirChainAdapter:
 
 	def reset(self):
 		"""Call only after restoring the mechanical state; recreates ambient air."""
-		geometry = self.layout.measure(self.positions())
+		x = self.positions()
+		geometry = self.layout.measure(x)
 		self.chain = AirChain(self.params, geometry)
 		self.previous_volumes = geometry['volumes']
+		self.previous_x = None
+		self.normal_air = None if self.outside_settings is None else NormalAir(
+			self.outside_settings, self.layout, x, geometry['band_lengths'], self.params.rho_atm())
 		self.records = []
 		self.failed = False
 		self.restore_loads()
@@ -78,6 +99,8 @@ class AirChainAdapter:
 			self.restore_loads()
 			if self.implicit:
 				self.register_gas_bands(x, geometry)
+				if self.normal_air is not None:
+					record['outside_air'] = self.register_normal_air(x, dt, geometry)
 				advance_mechanics(dt)
 				after = self.layout.measure(self.positions())['volumes']
 				floor = self.params.min_volume_fraction*self.chain.rest_volumes
@@ -94,6 +117,10 @@ class AirChainAdapter:
 					'pressure_state_convention': 'held pre-mechanics geometry; next step reconciles'})
 			record.update({'dt_s': dt, 'band_rows': self.layout.cuts})
 			self.records.append(record)
+			self.previous_x, self.previous_dt = x, dt
+			if self.records_path is not None:
+				with open(self.records_path, 'a') as stream:
+					stream.write(json.dumps(record)+'\n')
 		except Exception:
 			self.failed = True
 			raise
@@ -101,6 +128,8 @@ class AirChainAdapter:
 			self.restore_loads()
 			if self.implicit:
 				self.jgsl.Clear_Gas_Bands()
+				if self.normal_air is not None:
+					self.jgsl.Clear_Normal_Air()
 
 	def register_gas_bands(self, x, geometry):
 		"""Hand each band's air state to C-IPC for the coming implicit step."""
@@ -114,3 +143,15 @@ class AirChainAdapter:
 				self.jgsl.StdVectorXd(x[verts].ravel().tolist()),
 				float(max(geometry['volumes'][k], floor[k])),
 				float(self.chain.m[k]*P.R*P.T), float(P.p_atm))
+
+	def register_normal_air(self, x, dt, geometry):
+		"""Added mass and drag for the coming implicit step (start-of-step state)."""
+		# Backward Euler: the start-of-step velocity is the last step's displacement / dt.
+		v = None if self.previous_x is None else (x-self.previous_x)/self.previous_dt
+		floor = self.params.min_volume_fraction*self.chain.rest_volumes
+		volumes = np.maximum(geometry['volumes'], floor)
+		n, k, t, info = self.normal_air.entries(x, v, dt, self.chain.m, volumes)
+		verts = list(range(self.count))
+		self.jgsl.Set_Normal_Air(self.jgsl.StdVectorXi(verts), self.jgsl.StdVectorXd(n.ravel().tolist()),
+			self.jgsl.StdVectorXd(k.tolist()), self.jgsl.StdVectorXd(t.tolist()))
+		return info

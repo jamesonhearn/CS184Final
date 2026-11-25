@@ -1,6 +1,8 @@
 """Render a coupled air-chain run: tube colored by band pressure + time series.
 
   python3 tools/cipc-validation/render_air_chain.py RUN_DIR OUT.gif [--fps 15]
+
+Works on a cancelled tube.py run too (reads the streamed coupling.jsonl).
 """
 import argparse
 import json
@@ -30,7 +32,20 @@ def main():
 	columns = meta.get('columns', geometry.get('columns'))
 	rows = meta.get('rows', geometry.get('rows'))
 	count = columns*rows
-	records = json.loads((args.run_dir/'coupling.json').read_text())
+	# coupling.json is written at the end of a run; coupling.jsonl is streamed per
+	# step, so a cancelled run can still be rendered up to its last step.
+	if (args.run_dir/'coupling.json').exists():
+		records = json.loads((args.run_dir/'coupling.json').read_text())
+	else:
+		lines = (args.run_dir/'coupling.jsonl').read_text().splitlines()
+		records = []
+		for line in lines:
+			try:
+				records.append(json.loads(line))
+			except json.JSONDecodeError:
+				break  # last line cut off by the interrupt
+		if not records:
+			raise SystemExit('No air records in coupling.jsonl')
 	faces = np.array([[int(v)-1 for v in line.split()[1:4]] for line in (args.run_dir/'tube.obj').read_text().splitlines()
 		if line.startswith('f ')])
 	cuts = records[0]['band_rows']
@@ -38,9 +53,11 @@ def main():
 	times = np.cumsum([r['dt_s'] for r in records])
 	pressure = np.array([r['gauge_pressures_pa'] for r in records])
 	throat = np.array([r['throat_areas_m2'] for r in records])/np.array(records[0]['throat_areas_m2'])
-	frames = sorted((int(p.stem[5:]), p) for p in args.run_dir.glob('shell*.obj'))
 	frame_dt = meta.get('frame_dt_s', 1/30)
-	norm = colors.Normalize(vmin=0, vmax=max(800.0, np.percentile(pressure, 99)))
+	frames = sorted((int(p.stem[5:]), p) for p in args.run_dir.glob('shell*.obj'))
+	# Only frames covered by air records (a cancelled run may have written one more).
+	frames = [f for f in frames if f[0]*frame_dt <= times[-1]+0.5*frame_dt] or frames[:1]
+	norm = colors.Normalize(vmin=0, vmax=max(20.0, float(np.percentile(pressure, 99))))
 	cmap = cm.viridis
 	fig = plt.figure(figsize=(11, 6.5))
 	ax3 = fig.add_axes([0.0, 0.02, 0.48, 0.9], projection='3d')
@@ -48,10 +65,14 @@ def main():
 	axt = fig.add_axes([0.58, 0.1, 0.40, 0.36], sharex=axp)
 	for k in range(pressure.shape[1]):
 		axp.plot(times, pressure[:, k], lw=0.8, label=f'band {k}')
-	axp.set_ylabel('band gauge pressure (Pa)'); axp.legend(fontsize=6, ncol=4)
+	axp.set_ylabel('band gauge pressure (Pa)')
+	if pressure.shape[1] <= 10:
+		axp.legend(fontsize=6, ncol=4)
 	for j in range(throat.shape[1]):
-		axt.plot(times, throat[:, j], lw=0.8, label=f'ring {cuts[j+1]}')
-	axt.set_ylabel('throat area / initial'); axt.set_xlabel('time (s)'); axt.legend(fontsize=6, ncol=4)
+		axt.plot(times, throat[:, j], lw=0.8, label=f'throat {j+1}')
+	axt.set_ylabel('throat area / initial'); axt.set_xlabel('time (s)')
+	if throat.shape[1] <= 10:
+		axt.legend(fontsize=6, ncol=4)
 	cursor = [axp.axvline(0, color='k', lw=0.6), axt.axvline(0, color='k', lw=0.6)]
 	fig.colorbar(cm.ScalarMappable(norm=norm, cmap=cmap), cax=fig.add_axes([0.40, 0.25, 0.012, 0.5]), label='band pressure (Pa)')
 	# Fit the view to the recorded motion (tube.py raises reference tubes 0.45 m).

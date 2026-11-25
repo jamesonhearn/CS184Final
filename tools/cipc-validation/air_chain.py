@@ -8,16 +8,18 @@ Reduced 1D model, deliberately small:
     its own momentum (inertance) equation
         I_j dQ_j/dt = (p_{j-1} - p_j) - K_j Q_j |Q_j|
         K_j = (1/(Cd A_j) - 1/A_tube)^2 / (2 rho)      (Borda-Carnot loss)
-    where A_j is the ring's measured throat area and A_tube the local mean
-    tube section. An open ring costs (almost) nothing; a kinked ring shrinks
+    where A_j is the throat area (the narrowest ring between the two bands'
+    mid rings) and A_tube the local mean tube section. An open ring costs (almost) nothing; a kinked ring shrinks
     A_j, the jet loss grows like 1/A_j^2, and Q_j chokes. Pressure lives in bands and flow on rings (staggered),
     so an alternating band-pressure pattern drives flow and cannot hide.
   * Band 0 takes the fan inflow; the top band discharges through the outlet.
     Both boundary laws match air_model/src/air_chamber.cpp.
 
 Assumptions (state these in any report): 1D plug flow, isothermal air, throat
-area from the ring's vector area (a rough measure once a ring folds), and loads
-lagged by one structural step. Not calibrated.
+area = the smallest ring vector area between neighbouring pressure nodes (exact
+for a planar ring, approximate for a ring folded out of its own plane; records
+carry each controlling ring's out-of-plane spread), band mass held fixed during
+each structural step. Not calibrated.
 """
 from dataclasses import dataclass, field
 import math
@@ -49,7 +51,7 @@ class ChainParams:
 	def from_dict(cls, values):
 		params = cls()
 		for key, value in (values or {}).items():
-			if key in ('bands', 'cap_rows', 'comment', 'implicit_pressure'):
+			if key in ('bands', 'cap_rows', 'comment', 'implicit_pressure', 'outside_air'):
 				continue
 			if not hasattr(params, key):
 				raise ValueError(f'Unknown air-chain setting: {key}')
@@ -151,6 +153,7 @@ class TubeLayout:
 			raise ValueError('Cap rows leave no torso')
 		bands = max(1, min(int(bands), torso_top))
 		self.columns, self.rows = columns, rows
+		self.torso_top = torso_top
 		self.faces = np.asarray(faces, dtype=int)
 		if self.faces.ndim != 2 or self.faces.shape[1] != 3 or self.faces.max() >= columns*rows:
 			raise ValueError('Faces must be fabric triangles of the tube mesh')
@@ -184,24 +187,56 @@ class TubeLayout:
 		# The bottom fan passes through the origin and adds no volume.
 		return float(volume)
 
+	def throat_windows(self):
+		"""Rows each interior throat spans: (mid_{j-1}, mid_j] between the two pressure nodes.
+
+		Flow from band j-1 to band j passes every ring between the two bands'
+		mid rings, so the narrowest of them sets the throat. Each torso ring
+		above mid_0 and up to the last mid ring belongs to exactly one window;
+		cap rows (concentric cap rings, not cross-sections) are never included.
+		"""
+		return [list(range(self.mid_rows[j-1]+1, self.mid_rows[j]+1)) for j in range(1, self.count)]
+
 	def measure(self, x):
 		"""All geometry the chain needs, from current vertex positions."""
 		x = np.asarray(x, dtype=float)[:self.columns*self.rows]
 		volumes = np.array([self.band_volume(x, k) for k in range(self.count)])
 		ring_area = {}
 		ring_center = {}
-		for row in set(self.cuts) | set(self.mid_rows):
+		ring_normal = {}
+		windows = self.throat_windows()
+		for row in set(self.cuts) | set(self.mid_rows) | {r for w in windows for r in w}:
 			area, center = ring_vector_area(x, self.ring(row))
 			ring_area[row] = float(np.linalg.norm(area))
 			ring_center[row] = center
-		throats = np.array([ring_area[r] for r in self.cuts[1:-1]])
+			ring_normal[row] = area
+		throats, throat_rows, nonplanar = [], [], []
+		for window in windows:
+			row = min(window, key=lambda r: ring_area[r])
+			throats.append(ring_area[row])
+			throat_rows.append(row)
+			# Out-of-plane spread of the controlling ring relative to its size. The
+			# vector area is the exact open area of a planar ring; a strongly
+			# nonplanar ring (folded through the ring itself) makes it approximate.
+			n = ring_normal[row]
+			points = x[self.ring(row)]-ring_center[row]
+			size = math.sqrt(max(float((points**2).sum(axis=1).mean()), 1e-300))
+			norm = float(np.linalg.norm(n))
+			spread = float(np.sqrt(((points@(n/norm))**2).mean()))/size if norm > 0 else 1.0
+			nonplanar.append(spread)
+		throats = np.array(throats)
 		mids = [ring_center[r] for r in self.mid_rows]
 		spacing = np.array([np.linalg.norm(mids[k]-mids[k-1]) for k in range(1, self.count)])
 		lengths = np.array([np.linalg.norm(ring_center.get(self.cuts[k+1], mids[k])-ring_center[self.cuts[k]])
 			for k in range(self.count)])
 		return {'volumes': volumes, 'throat_areas': throats, 'throat_spacing': spacing,
 			'band_lengths': lengths, 'outlet_area': ring_area[self.cuts[-1]],
-			'inlet_area': ring_area[self.cuts[0]]}
+			'inlet_area': ring_area[self.cuts[0]], 'throat_rows': throat_rows,
+			'throat_nonplanarity': np.array(nonplanar)}
+
+	def row_band(self, row):
+		"""Band that owns mesh row `row` (boundary rings go to the band above)."""
+		return int(min(np.searchsorted(np.asarray(self.cuts[1:-1]), row, side='right'), self.count-1))
 
 	def band_load_vectors(self, x, k):
 		"""Unique vertices of band k and their unit-pressure load vectors.
@@ -445,6 +480,8 @@ class AirChain:
 		P = self.P
 		return {'gauge_pressures_pa': p.tolist(), 'ring_mass_flows_kg_s': self.Q.tolist(),
 			'throat_areas_m2': np.asarray(geometry['throat_areas']).tolist(),
+			'throat_rows': list(geometry.get('throat_rows', [])),
+			'throat_nonplanarity': np.asarray(geometry.get('throat_nonplanarity', [])).tolist(),
 			'band_volumes_m3': np.asarray(geometry['volumes']).tolist(),
 			'outlet_area_m2': float(geometry['outlet_area']), 'substeps': substeps,
 			'peak_abs_gauge_pa': peak, 'low_mach_valid': peak < 0.1*P.p_atm,

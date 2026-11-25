@@ -264,6 +264,9 @@ def main():
 		cap_rows = int(geometry_report.get("profile", {}).get("cap_radial_segments", 0)) \
 			if geometry_report.get("outlet_shape") == "flat_cap" else 0
 		sim.adapter = AirChainAdapter(sim, mesh, args.columns, args.rows, config=chain_config, cap_rows=cap_rows)
+		# Stream each step's air record so a cancelled run keeps its history.
+		sim.adapter.records_path = output / "coupling.jsonl"
+		sim.adapter.records_path.write_text("")
 	elif args.prescribed_pressure_pa is not None or air_config is not None:
 		from pressure_adapter import PressureAdapter
 		sys.path.insert(0, str(module_dir))

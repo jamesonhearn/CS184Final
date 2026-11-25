@@ -67,6 +67,28 @@ class Geometry(unittest.TestCase):
 		self.assertLess(g['throat_areas'][1], 0.03*TubeLayout(16, 25, faces, bands=4).measure(cylinder()[0])['throat_areas'][1])
 
 
+	def test_throat_windows_cover_the_span_between_pressure_nodes_once(self):
+		_, faces = cylinder()
+		layout = TubeLayout(16, 25, faces, bands=6)
+		rows = [r for w in layout.throat_windows() for r in w]
+		self.assertEqual(rows, list(range(layout.mid_rows[0]+1, layout.mid_rows[-1]+1)))
+
+	def test_kink_inside_a_band_sets_the_throat(self):
+		"""A pinch between band cuts (where the old single-ring measure was blind)."""
+		x, faces = cylinder()
+		layout = TubeLayout(16, 25, faces, bands=4)
+		rest = layout.measure(x)
+		self.assertTrue(np.all(rest['throat_nonplanarity'] < 1e-12))
+		row = layout.cuts[2]+2  # interior row of band 2, not a cut ring
+		self.assertNotIn(row, layout.cuts)
+		x[layout.ring(row), 2] *= 0.02
+		g = layout.measure(x)
+		j = next(i for i, w in enumerate(layout.throat_windows()) if row in w)
+		self.assertEqual(g['throat_rows'][j], row)
+		self.assertLess(g['throat_areas'][j], 0.03*rest['throat_areas'][j])
+		others = [i for i in range(len(g['throat_areas'])) if i != j]
+		np.testing.assert_allclose(g['throat_areas'][others], rest['throat_areas'][others], rtol=1e-9)
+
 	def test_band_load_vectors_match_pressure_loads(self):
 		x, faces = cylinder()
 		x[:, 0] += 0.02*np.sin(3*x[:, 1])  # bent, non-uniform shape
@@ -222,6 +244,68 @@ class ImplicitIntegrator(unittest.TestCase):
 		self.assertLess(np.ptp(chain.gauge(chain.m, g['volumes'])), 0.01*start)
 
 
+class OutsideAir(unittest.TestCase):
+	"""Added mass and drag of normal_air.py on a translating circular tube."""
+	def setUp(self):
+		from normal_air import NormalAir
+		self.columns, self.rows, self.r, self.L = 64, 25, 0.15, 3.0
+		self.x, faces = cylinder(columns=self.columns, rows=self.rows, radius=self.r, height=self.L)
+		self.layout = TubeLayout(self.columns, self.rows, faces, bands=6)
+		self.g = self.layout.measure(self.x)
+		self.params = ChainParams()
+		self.rho = self.params.rho_atm()
+		self.make = lambda settings: NormalAir(settings, self.layout, self.x, self.g['band_lengths'], self.rho)
+		self.mass = self.rho*self.g['volumes']
+
+	def lateral(self, k, n):
+		e = np.array([1.0, 0.0, 0.0])
+		return float((k*(n@e)**2).sum())
+
+	def test_translation_added_mass_matches_potential_flow(self):
+		# End rows carry half areas; compare per unit length over the whole mesh.
+		for settings, factor in (({'internal_added_mass': False, 'drag_coefficient': 0}, 1),
+				({'external_added_mass': False, 'drag_coefficient': 0}, 1), ({'drag_coefficient': 0}, 2)):
+			n, k, t, info = self.make(settings).entries(self.x, None, 1/240, self.mass, self.g['volumes'])
+			expected = factor*self.rho*math.pi*self.r**2*self.L
+			self.assertLess(abs(self.lateral(k, n)-expected)/expected, 0.02, settings)
+
+	def test_translation_drag_matches_cylinder_drag(self):
+		v, h = 3.0, 1/240
+		velocity = np.tile([v, 0.0, 0.0], (len(self.x), 1))
+		air = self.make({'internal_added_mass': False, 'external_added_mass': False, 'drag_coefficient': 1.2})
+		n, k, t, info = air.entries(self.x, velocity, h, self.mass, self.g['volumes'])
+		drag = k/h  # only drag present: k = h*b
+		force = float((drag*(n@velocity[0])*n[:, 0]).sum())
+		expected = 0.5*self.rho*1.2*v**2*2*self.r*self.L
+		self.assertLess(abs(force-expected)/expected, 0.02)
+		self.assertAlmostEqual(info['drag_power_w'], force*v, delta=1e-9*force*v)
+
+	def test_target_is_the_backward_euler_inertial_prediction(self):
+		h = 1/240
+		velocity = np.tile([0.5, -0.2, 0.1], (len(self.x), 1))
+		n, k, t, _ = self.make({'drag_coefficient': 0}).entries(self.x, velocity, h, self.mass, self.g['volumes'])
+		np.testing.assert_allclose(t, np.einsum('ij,ij->i', n, self.x+h*velocity), rtol=0, atol=1e-12)
+		n, k, t, _ = self.make({}).entries(self.x, velocity, h, self.mass, self.g['volumes'])
+		xn = np.einsum('ij,ij->i', n, self.x)
+		self.assertTrue(np.all(t <= np.maximum(xn, xn+h*np.einsum('ij,ij->i', n, velocity))+1e-12))
+		self.assertTrue(np.all(t >= np.minimum(xn, xn+h*np.einsum('ij,ij->i', n, velocity))-1e-12))
+
+	def test_collapsed_band_entrains_less_internal_air(self):
+		air = self.make({'external_added_mass': False, 'drag_coefficient': 0})
+		volumes = self.g['volumes'].copy()
+		n, k_open, _, _ = air.entries(self.x, None, 1/240, self.mass, volumes)
+		volumes[2] *= 0.1
+		n, k_flat, _, _ = air.entries(self.x, None, 1/240, self.mass, volumes)
+		band2 = air.vertex_band == 2
+		self.assertTrue(np.all(k_flat[~band2] == k_open[~band2]))
+		# Same mass in a tenth of the volume: density x10, radius x1/sqrt(10).
+		np.testing.assert_allclose(k_flat[band2], k_open[band2]*10/math.sqrt(10), rtol=1e-12)
+
+	def test_rejects_unknown_settings(self):
+		with self.assertRaises(ValueError):
+			self.make({'drag_coeficient': 1.0})
+
+
 class Adapter(unittest.TestCase):
 	def test_loads_applied_during_step_and_restored(self):
 		x, faces = cylinder(columns=8, rows=9, height=1.0)
@@ -288,6 +372,52 @@ class Adapter(unittest.TestCase):
 		self.assertAlmostEqual(mRT/V0-patm, adapter.records[-1]['gauge_pressures_pa'][0], places=6)
 		self.assertGreaterEqual(calls['clear'], 2)  # cleared again after the step
 		self.assertIn('end_gauge_pressures_pa', adapter.records[-1])
+
+	def test_outside_air_registers_normal_terms_and_streams_records(self):
+		x, faces = cylinder(columns=8, rows=9, height=1.0)
+		calls = {'normal': [], 'clear_normal': 0}
+		fake = types.ModuleType('JGSL')
+		fake.surface_positions = lambda X: [list(p) for p in X]
+		fake.StdVectorXi = list
+		fake.StdVectorXd = list
+		fake.Clear_Gas_Bands = lambda: None
+		fake.Add_Gas_Band = lambda *args: None
+		def clear_normal():
+			calls['clear_normal'] += 1
+		fake.Clear_Normal_Air = clear_normal
+		fake.Set_Normal_Air = lambda verts, n, k, t: calls['normal'].append((verts, n, k, t))
+		sys.modules['JGSL'] = fake
+		from air_chain_adapter import AirChainAdapter
+		class Sim:
+			pass
+		sim = Sim()
+		sim.X = x.tolist()
+		sim.bodyForce = [0.0, -0.1, 0.0]*len(sim.X)
+		seen = []
+		with tempfile.TemporaryDirectory() as tmp:
+			mesh = Path(tmp)/'tube.obj'
+			mesh.write_text(''.join(f'f {a+1} {b+1} {c+1}\n' for a, b, c in faces))
+			config = {'bands': 4, 'implicit_pressure': True, 'outside_air': {'drag_coefficient': 1.2}}
+			adapter = AirChainAdapter(sim, mesh, 8, 9, config=config)
+			adapter.records_path = Path(tmp)/'coupling.jsonl'
+			def mechanics(dt):
+				seen.append(len(calls['normal']))
+				for p in sim.X:
+					p[0] += 0.01  # move sideways so the second step sees a velocity
+			adapter.advance(1/240, mechanics)
+			adapter.advance(1/240, mechanics)
+			lines = adapter.records_path.read_text().splitlines()
+			with self.assertRaises(ValueError):
+				AirChainAdapter(sim, mesh, 8, 9, config={'bands': 4, 'outside_air': {}})
+		self.assertEqual(seen, [1, 2])  # registered before each native step
+		self.assertGreaterEqual(calls['clear_normal'], 3)  # init + after each step
+		verts, n, k, t = calls['normal'][-1]
+		self.assertEqual(len(verts), 72); self.assertEqual(len(n), 3*72); self.assertEqual(len(k), 72)
+		self.assertGreater(min(k), 0)
+		self.assertEqual(len(lines), 2)
+		import json
+		self.assertGreater(json.loads(lines[1])['outside_air']['max_normal_speed_m_s'], 1.0)
+		self.assertGreater(json.loads(lines[1])['outside_air']['drag_power_w'], 0.0)
 
 
 if __name__ == '__main__':
