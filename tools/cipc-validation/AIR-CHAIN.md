@@ -174,3 +174,53 @@ compares against the exact backward-Euler answers (fails loudly if JGSL was
 not rebuilt). `tube.py` now streams each step's air record to `coupling.jsonl`;
 `render_air_chain.py` falls back to it, so a cancelled run can be rendered up
 to its last completed step.
+
+## Momentum flux (pipe-flow forces), 2026-11-25
+
+Motivation: in the 220 Pa 12 in run the fan sits at shutoff once a kink
+forms (flow ~10-20% of free flow), the open top then holds only a few Pa,
+and the kink climbs slowly. The band pressure loads omit the force of the
+moving air itself; rough sizes from that run are ~5 N of momentum flux in
+the straight phase against ~7 N of pressure force on the section, and ~4 N
+for the jet through a 10%-open kink.
+
+The 1D chain already carries the momentum balance along the flow path
+(inertance, throat and friction losses, pressure differences), so in a
+straight tube the walls take no momentum force whatever the speed changes,
+and a collinear jet out of a narrow throat is the Borda-Carnot expansion
+already in the throat law. `"momentum_flux": true` adds the two terms of
+fluid-conveying-pipe theory (Paidoussis) that the chain cannot carry:
+
+* Centrifugal (turning) term, `M U^2 w''`. The flow direction at each face is
+  the discrete centerline (base centre, band mid-ring centres, outlet
+  centre); band k turns the flow from `s_k` to `s_{k+1}`:
+  `F_k = |Pi_k| (s_k - a) + |Pi_{k+1}| (a - s_{k+1})`, `a` the bisector,
+  `|Pi| = mdot^2 / (rho Cc A)` at the face (at a kink, the fast jet through
+  the throat). For steady flow this is `|Pi| (s_k - s_{k+1})`, pointing away
+  from the centre of curvature. It acts like an axial compression: it is
+  the term behind fire-hose divergence and garden-hose flutter, so it
+  amplifies bends rather than straightening them.
+* Coriolis term, `2 M U w_dot'`: `F_k = -2 mdot_k L_k da_k/dt`, flow along a
+  band whose axis is rotating (rate from the last two steps). Together with
+  the centrifugal term it sets whether a flexible pipe with through-flow
+  diverges or flutters.
+
+`Cc = Cd + (1 - Cd) sigma^3` is a Weisbach-type contraction coefficient
+(sigma = opening / open tube section; an open ring has no vena contracta).
+Each band's force is spread over its vertices by lumped area and added to
+bodyForce for the next step (lagged one structural step). The remaining
+unsteady term, sideways air acceleration `M w_ddot`, is the internal added
+mass. Jet speed is capped at Mach 0.3 (`{"max_jet_speed_m_s": ...}`
+overrides), the chain's low-Mach limit.
+
+Earlier versions, rejected: (1) applying the along-path flux difference
+`Pi_in - Pi_out` to the walls double-counts the 1D pressure differences and
+put ~10 N axial forces around a closing throat in a 220 Pa test; (2) taking
+face directions from ring-plane normals turned ring tilt and shear into
+spurious alternating lateral forces of 0.1-0.7 N per band in an almost
+straight tube.
+
+Limits: one force per band (15 cm), spread uniformly, not concentrated on
+the outer wall of a bend; the Coriolis rate is lagged by one step; Bernoulli
+suction on the throat walls is still omitted; the outlet flow law uses
+Cd_out = 0.6, an orifice value (a plain open pipe end is closer to 1).

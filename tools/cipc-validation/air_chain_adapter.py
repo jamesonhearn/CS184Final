@@ -13,6 +13,12 @@ Outside air (config "outside_air": {...}; implicit mode only, needs the same
 patch): air added mass and normal drag on every wall vertex, registered with
 C-IPC as quadratic per-vertex terms (normal_air.py has the physics).
 
+Momentum flux (config "momentum_flux": true): the force of the air moving
+along the curved tube (centrifugal and Coriolis terms of pipe flow, including
+the fast jet turning at a kink) is added to bodyForce for the coming step,
+lagged like the explicit pressure loads (air_chain.momentum_band_forces has
+the physics).
+
 Records stream to `records_path` (JSON lines) when it is set, so a cancelled
 run keeps its air history.
 """
@@ -20,7 +26,7 @@ import math
 from pathlib import Path
 import numpy as np
 import json
-from air_chain import AirChain, ChainParams, TubeLayout
+from air_chain import AirChain, ChainParams, TubeLayout, momentum_band_forces, distribute_band_forces
 from normal_air import NormalAir
 
 
@@ -58,6 +64,18 @@ class AirChainAdapter:
 			if hasattr(JGSL, 'Clear_Normal_Air'):
 				self.jgsl.Clear_Normal_Air()
 		self.records_path = None
+		momentum = config.get('momentum_flux', False)
+		if isinstance(momentum, dict):
+			unknown = set(momentum)-{'max_jet_speed_m_s', 'comment'}
+			if unknown:
+				raise ValueError('Unknown momentum_flux settings: ' + ', '.join(sorted(unknown)))
+			self.momentum = True
+			cap = momentum.get('max_jet_speed_m_s')
+		else:
+			self.momentum = bool(momentum)
+			cap = None
+		# Default cap: Mach 0.3, the low-Mach limit the chain's isothermal model assumes.
+		self.max_jet_speed = float(cap) if cap is not None else 0.3*math.sqrt(1.4*self.params.R*self.params.T)
 		self.base = list(sim.bodyForce)
 		if len(self.base) < 3*self.count:
 			raise ValueError('C-IPC bodyForce is shorter than the fabric nodal force vector')
@@ -80,6 +98,7 @@ class AirChainAdapter:
 		self.chain = AirChain(self.params, geometry)
 		self.previous_volumes = geometry['volumes']
 		self.previous_x = None
+		self.previous_axes = None
 		self.normal_air = None if self.outside_settings is None else NormalAir(
 			self.outside_settings, self.layout, x, geometry['band_lengths'], self.params.rho_atm())
 		self.records = []
@@ -97,7 +116,13 @@ class AirChainAdapter:
 			record = self.chain.step(geometry, dt, previous_volumes=self.previous_volumes)
 			self.previous_volumes = geometry['volumes']
 			self.restore_loads()
+			momentum_loads = None
+			if self.momentum:
+				momentum_loads, info = self.momentum_loads(x, geometry, record, dt)
+				record['momentum'] = info
 			if self.implicit:
+				if momentum_loads is not None:
+					self.apply_loads(momentum_loads)
 				self.register_gas_bands(x, geometry)
 				if self.normal_air is not None:
 					record['outside_air'] = self.register_normal_air(x, dt, geometry)
@@ -109,9 +134,9 @@ class AirChainAdapter:
 					'pressure_state_convention': 'implicit gas bands; band mass fixed during the native step'})
 			else:
 				loads = self.layout.pressure_loads(x, record['gauge_pressures_pa'])
-				for vertex in range(self.count):
-					for axis in range(3):
-						self.sim.bodyForce[3*vertex+axis] = self.base[3*vertex+axis]+loads[vertex, axis]
+				if momentum_loads is not None:
+					loads = loads+momentum_loads
+				self.apply_loads(loads)
 				advance_mechanics(dt)
 				record.update({'force_norm_sum_n': float(np.linalg.norm(loads, axis=1).sum()),
 					'pressure_state_convention': 'held pre-mechanics geometry; next step reconciles'})
@@ -155,3 +180,24 @@ class AirChainAdapter:
 		self.jgsl.Set_Normal_Air(self.jgsl.StdVectorXi(verts), self.jgsl.StdVectorXd(n.ravel().tolist()),
 			self.jgsl.StdVectorXd(k.tolist()), self.jgsl.StdVectorXd(t.tolist()))
 		return info
+
+	def apply_loads(self, loads):
+		"""bodyForce = base + loads for the fabric vertices (restored after the step)."""
+		for vertex in range(self.count):
+			for axis in range(3):
+				self.sim.bodyForce[3*vertex+axis] = self.base[3*vertex+axis]+loads[vertex, axis]
+
+	def momentum_loads(self, x, geometry, record, dt):
+		"""Per-vertex momentum-flux loads from the air step just taken (step-mean boundary flows)."""
+		floor = self.params.min_volume_fraction*self.chain.rest_volumes
+		density = self.chain.m/np.maximum(np.asarray(geometry['volumes'], dtype=float), floor)
+		axes = np.asarray(geometry['band_axes'], dtype=float)
+		rates = None
+		if getattr(self, 'previous_axes', None) is not None:
+			rates = (axes-self.previous_axes)/self.previous_dt
+		self.previous_axes = axes
+		forces, info = momentum_band_forces(self.params, geometry, self.chain.rest_throats, float(self.chain.rest_sections[-1]), self.chain.Q, density,
+			record['mass_in_kg']/dt, record['mass_out_kg']/dt, self.max_jet_speed, axis_rates=rates)
+		loads = distribute_band_forces(self.layout, x, forces)
+		info['max_vertex_force_n'] = float(np.linalg.norm(loads, axis=1).max()) if len(loads) else 0.0
+		return loads, info

@@ -51,7 +51,7 @@ class ChainParams:
 	def from_dict(cls, values):
 		params = cls()
 		for key, value in (values or {}).items():
-			if key in ('bands', 'cap_rows', 'comment', 'implicit_pressure', 'outside_air'):
+			if key in ('bands', 'cap_rows', 'comment', 'implicit_pressure', 'outside_air', 'momentum_flux'):
 				continue
 			if not hasattr(params, key):
 				raise ValueError(f'Unknown air-chain setting: {key}')
@@ -226,13 +226,33 @@ class TubeLayout:
 			nonplanar.append(spread)
 		throats = np.array(throats)
 		mids = [ring_center[r] for r in self.mid_rows]
+		# Flow direction at each face for the momentum (turning) force: the discrete
+		# centerline through base ring centre, band mid-ring centres and outlet ring
+		# centre. Ring-plane tilt is not used (a tilted or sheared ring does not
+		# turn the flow); centroids average over the whole ring, so the polyline is
+		# smooth except where the tube really bends or kinks.
+		points = [ring_center[self.cuts[0]], *mids, ring_center[self.cuts[-1]]]
+		flow_directions = []
+		previous = np.array([0.0, 1.0, 0.0])
+		for k in range(len(points)-1):
+			d = points[k+1]-points[k]
+			n = float(np.linalg.norm(d))
+			previous = d/n if n > 1e-9 else previous
+			flow_directions.append(previous)
+		flow_directions = np.array(flow_directions)
+		band_axes = []
+		for k in range(self.count):
+			a = flow_directions[k]+flow_directions[k+1]
+			n = float(np.linalg.norm(a))
+			band_axes.append(a/n if n > 1e-12 else flow_directions[k])
+		band_axes = np.array(band_axes)
 		spacing = np.array([np.linalg.norm(mids[k]-mids[k-1]) for k in range(1, self.count)])
 		lengths = np.array([np.linalg.norm(ring_center.get(self.cuts[k+1], mids[k])-ring_center[self.cuts[k]])
 			for k in range(self.count)])
 		return {'volumes': volumes, 'throat_areas': throats, 'throat_spacing': spacing,
 			'band_lengths': lengths, 'outlet_area': ring_area[self.cuts[-1]],
 			'inlet_area': ring_area[self.cuts[0]], 'throat_rows': throat_rows,
-			'throat_nonplanarity': np.array(nonplanar)}
+			'throat_nonplanarity': np.array(nonplanar), 'flow_directions': flow_directions, 'band_axes': band_axes}
 
 	def row_band(self, row):
 		"""Band that owns mesh row `row` (boundary rings go to the band above)."""
@@ -266,6 +286,100 @@ class TubeLayout:
 		return forces
 
 
+# ---------------------------------------------------------------- momentum
+
+def momentum_band_forces(params, geometry, rest_throats, outlet_section, flows, band_density, fan_flow, outlet_flow, max_jet_speed,
+		axis_rates=None):
+	"""Force of the moving air on each band's walls from its curved path (N, per band).
+
+	The 1D chain already carries the momentum balance along the flow path
+	(inertance, throat and friction losses, pressure differences between
+	bands): in a straight tube the walls take no momentum force, whatever the
+	speed changes, and a collinear jet out of a narrow throat is the
+	Borda-Carnot expansion already in the throat law. What the band pressure
+	loads miss is the force needed to turn the flow, the fluid-conveying-pipe
+	term rho*A*U^2*curvature. The flow direction at each face is the discrete
+	centerline s_0..s_N (base centre -> band mid-ring centres -> outlet centre).
+	Band k turns the flow from s_k to s_{k+1}; with a = unit bisector,
+	    F_k = |Pi_k| (s_k - a) + |Pi_{k+1}| (a - s_{k+1}),
+	    |Pi| = mdot^2 / (rho * Cc * A)  at the face,
+	which is |Pi| (s_k - s_{k+1}) for steady flow: away from the centre of
+	curvature. This is the centrifugal term M U^2 w'' of a fluid-conveying
+	pipe; it acts like an axial compression and is what drives fire-hose
+	divergence and garden-hose flutter (Paidoussis), so it tends to amplify
+	bends, not straighten them. At a kink the centerline turns sharply and the
+	face momentum is the fast jet through the throat.
+
+	axis_rates (count x 3, d a_k / dt of each band's axis, lagged) adds the
+	Coriolis term -2 mdot_k L_k da_k/dt (the 2 M U w_dot' term): flow along a
+	rotating band. Without it the pipe-flow model has the centrifugal term but
+	not the velocity-dependent coupling that sets flutter versus divergence. Cc = Cd + (1 - Cd) sigma^3
+	is a Weisbach-type contraction coefficient (sigma = opening / open tube
+	section; no vena contracta for an open ring). Faces: fan inlet (ambient
+	density, base ring), controlling throat rings (upwind density, same area
+	floor as the flow law), outlet (Cd_out, last band's rest section as its
+	tube section). Jet speed is capped at max_jet_speed, the chain's low-Mach
+	limit. Returns (forces[count, 3], info).
+	"""
+	P = params
+	count = len(band_density)
+	rest = np.asarray(rest_throats, dtype=float)
+	areas = np.maximum(np.asarray(geometry['throat_areas'], dtype=float), P.min_area_fraction*rest)
+	def contraction(cd, area, section):
+		sigma = min(1.0, area/section) if section > 0 else 1.0
+		return cd+(1-cd)*sigma**3
+	faces = [(fan_flow, P.rho_atm(), max(float(geometry['inlet_area']), 1e-12))]
+	for j in range(count-1):
+		q = float(flows[j])
+		rho = band_density[j] if q >= 0 else band_density[j+1]
+		faces.append((q, rho, contraction(P.Cd_ring, areas[j], rest[j])*areas[j]))
+	outlet_area = max(float(geometry['outlet_area']), 1e-12)
+	faces.append((outlet_flow, band_density[-1], contraction(P.Cd_out, outlet_area, outlet_section)*outlet_area))
+	magnitude, speeds, capped = [], [], 0
+	for mdot, rho, area in faces:
+		speed = abs(mdot)/(rho*area) if mdot else 0.0
+		if speed > max_jet_speed:
+			speed, capped = max_jet_speed, capped+1
+		speeds.append(speed)
+		magnitude.append(abs(mdot)*speed)
+	s = np.asarray(geometry['flow_directions'], dtype=float)
+	forces = []
+	for k in range(count):
+		a = s[k]+s[k+1]
+		n = float(np.linalg.norm(a))
+		a = a/n if n > 1e-12 else s[k]
+		forces.append(magnitude[k]*(s[k]-a)+magnitude[k+1]*(a-s[k+1]))
+	forces = np.array(forces)
+	coriolis = np.zeros_like(forces)
+	if axis_rates is not None:
+		signed = [faces[k][0] for k in range(count+1)]
+		lengths = np.asarray(geometry['band_lengths'], dtype=float)
+		for k in range(count):
+			coriolis[k] = -2*0.5*(signed[k]+signed[k+1])*lengths[k]*np.asarray(axis_rates[k], dtype=float)
+		forces = forces+coriolis
+	turn = [float(np.degrees(np.arccos(np.clip(s[k]@s[k+1], -1, 1)))) for k in range(count)]
+	info = {'momentum_band_forces_n': forces.tolist(), 'max_jet_speed_m_s': float(max(speeds)),
+		'capped_jets': capped, 'momentum_net_force_n': forces.sum(axis=0).tolist(),
+		'max_face_momentum_flux_n': float(max(magnitude)), 'max_turn_deg': float(max(turn)),
+		'max_coriolis_n': float(np.linalg.norm(coriolis, axis=1).max()) if count else 0.0}
+	return forces, info
+
+
+def distribute_band_forces(layout, x, forces):
+	"""Spread each band's force over its vertices by lumped area (net force exact)."""
+	x = np.asarray(x, dtype=float)[:layout.columns*layout.rows]
+	loads = np.zeros_like(x)
+	for k, f in enumerate(layout.band_faces):
+		area = 0.5*np.linalg.norm(np.cross(x[f[:, 1]]-x[f[:, 0]], x[f[:, 2]]-x[f[:, 0]]), axis=1)
+		weight = np.zeros(len(x))
+		for i in range(3):
+			np.add.at(weight, f[:, i], area/3)
+		total = weight.sum()
+		if total > 0:
+			loads += np.outer(weight/total, forces[k])
+	return loads
+
+
 # ---------------------------------------------------------------- dynamics
 
 class AirChain:
@@ -273,6 +387,7 @@ class AirChain:
 		self.P = params
 		self.rest_volumes = np.asarray(geometry['volumes'], dtype=float).copy()
 		self.rest_throats = np.asarray(geometry['throat_areas'], dtype=float).copy()
+		self.rest_sections = self.rest_volumes/np.maximum(np.asarray(geometry['band_lengths'], dtype=float), 1e-9)
 		if (self.rest_volumes <= 0).any() or not np.isfinite(self.rest_volumes).all():
 			raise ValueError('Initial band volumes must be positive')
 		self.m = params.rho_atm()*self.rest_volumes

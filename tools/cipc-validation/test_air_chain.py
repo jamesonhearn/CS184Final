@@ -244,6 +244,100 @@ class ImplicitIntegrator(unittest.TestCase):
 		self.assertLess(np.ptp(chain.gauge(chain.m, g['volumes'])), 0.01*start)
 
 
+class MomentumFlux(unittest.TestCase):
+	"""air_chain.momentum_band_forces: centrifugal (turning), jet and Coriolis forces."""
+	def setUp(self):
+		from air_chain import momentum_band_forces
+		self.f = momentum_band_forces
+		self.P = ChainParams()
+		self.rho = self.P.rho_atm()
+
+	def geometry(self, directions, area=0.07):
+		count = len(directions)-1
+		return {'inlet_area': area, 'throat_areas': [area]*(count-1), 'outlet_area': area,
+			'flow_directions': directions}
+
+	def test_straight_tube_has_no_wall_force_even_with_changing_flow(self):
+		up = [0.0, 1.0, 0.0]
+		g = self.geometry([up]*6)
+		forces, info = self.f(self.P, g, [0.07]*4, 0.07, [0.3, 0.5, 0.7, 0.9], [self.rho]*5, 0.2, 1.1, 1e3)
+		np.testing.assert_allclose(forces, 0, atol=1e-12)
+
+	def test_bend_pushes_away_from_the_centre_of_curvature(self):
+		x, y = np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0])
+		a = (x+y)/np.sqrt(2)
+		g = self.geometry([x, x, y, y])  # band 1 turns the flow from x to y
+		q = 0.5
+		forces, _ = self.f(self.P, g, [0.07]*2, 0.07, [q]*2, [self.rho]*3, q, q, 1e3)
+		pi = q*q/(self.rho*0.07)  # open rings: Cc = 1
+		np.testing.assert_allclose(forces[1], pi*(x-y), rtol=1e-12)
+		np.testing.assert_allclose(forces[[0, 2]], 0, atol=1e-12)
+		# x-then-y bend: centre of curvature at (-x, +y) side, force points away from it.
+		self.assertGreater(forces[1]@np.array([1.0, -1.0, 0.0]), 0)
+
+	def test_flow_direction_does_not_flip_the_force(self):
+		x, y = np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0])
+		a = (x+y)/np.sqrt(2)
+		g = self.geometry([x, x, y, y])
+		f1, _ = self.f(self.P, g, [0.07]*2, 0.07, [0.3, 0.3], [self.rho]*3, 0.3, 0.3, 1e3)
+		f2, _ = self.f(self.P, g, [0.07]*2, 0.07, [-0.3, -0.3], [self.rho]*3, 0.3, 0.3, 1e3)
+		np.testing.assert_allclose(f1, f2, rtol=1e-12)
+
+	def test_jet_turning_at_a_kink_pushes_against_the_turn(self):
+		up, side = np.array([0.0, 1.0, 0.0]), np.array([1.0, 0.0, 0.0])
+		collinear = self.geometry([up]*4)
+		collinear['throat_areas'] = [0.07, 0.007]
+		f, info = self.f(self.P, collinear, [0.07]*2, 0.07, [0.2, 0.2], [self.rho]*3, 0.2, 0.2, 1e3)
+		np.testing.assert_allclose(f, 0, atol=1e-12)  # collinear jet: Borda expansion, already in the law
+		# Kink at face 2: the centerline turns from up to side there. The fast jet
+		# through the pinch is what turns, so it dominates the force on both sides.
+		kinked = self.geometry([up, up, side, side])
+		kinked['throat_areas'] = [0.07, 0.007]
+		f, info = self.f(self.P, kinked, [0.07]*2, 0.07, [0.2, 0.2], [self.rho]*3, 0.2, 0.2, 1e3)
+		cc = self.P.Cd_ring+(1-self.P.Cd_ring)*0.1**3  # sigma = 0.1
+		jet = 0.04/(self.rho*cc*0.007)
+		slow = 0.04/(self.rho*0.07)
+		a = (up+side)/np.sqrt(2)
+		np.testing.assert_allclose(f[1], slow*(up-a)+jet*(a-side), rtol=1e-12)
+		np.testing.assert_allclose(f[2], 0, atol=1e-12)
+		self.assertGreater(-(f[1]@side), 0.25*jet)  # the fast jet dominates the turning force
+
+	def test_coriolis_force_from_flow_along_a_rotating_band(self):
+		up = [0.0, 1.0, 0.0]
+		g = self.geometry([up]*4)
+		g['band_lengths'] = [0.15]*3
+		omega = np.array([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 0.0, 0.0]])  # band 1 axis tipping toward +x
+		f, info = self.f(self.P, g, [0.07]*2, 0.07, [0.5, 0.5], [self.rho]*3, 0.5, 0.5, 1e3, axis_rates=omega)
+		np.testing.assert_allclose(f[1], -2*0.5*0.15*omega[1], rtol=1e-12)
+		np.testing.assert_allclose(f[[0, 2]], 0, atol=1e-12)
+		self.assertAlmostEqual(info['max_coriolis_n'], 0.3)
+
+	def test_jet_speed_cap(self):
+		up = [0.0, 1.0, 0.0]
+		g = self.geometry([up]*3)
+		g['throat_areas'] = [1e-6]
+		forces, info = self.f(self.P, g, [0.07], 0.07, [0.1], [self.rho]*2, 0.1, 0.1, 50.0)
+		self.assertEqual(info['capped_jets'], 1)
+		self.assertAlmostEqual(info['max_jet_speed_m_s'], 50.0)
+
+	def test_measured_flow_directions_follow_the_tube(self):
+		x, faces = cylinder(columns=16, rows=25)
+		layout = TubeLayout(16, 25, faces, bands=6)
+		g = layout.measure(x)
+		axis = np.array([0.0, 1.0, 0.0])
+		self.assertEqual(len(g['flow_directions']), 7)
+		for t in g['flow_directions']:
+			self.assertAlmostEqual(float(np.asarray(t)@axis), 1.0, places=9)
+
+	def test_distribution_preserves_each_band_force(self):
+		from air_chain import distribute_band_forces
+		x, faces = cylinder(columns=16, rows=25)
+		layout = TubeLayout(16, 25, faces, bands=6)
+		forces = np.arange(18, dtype=float).reshape(6, 3)
+		loads = distribute_band_forces(layout, x, forces)
+		np.testing.assert_allclose(loads.sum(axis=0), forces.sum(axis=0), rtol=1e-12)
+
+
 class OutsideAir(unittest.TestCase):
 	"""Added mass and drag of normal_air.py on a translating circular tube."""
 	def setUp(self):
@@ -418,6 +512,44 @@ class Adapter(unittest.TestCase):
 		import json
 		self.assertGreater(json.loads(lines[1])['outside_air']['max_normal_speed_m_s'], 1.0)
 		self.assertGreater(json.loads(lines[1])['outside_air']['drag_power_w'], 0.0)
+
+	def test_momentum_loads_applied_during_the_step_and_restored(self):
+		x, faces = cylinder(columns=8, rows=9, height=1.0)
+		fake = types.ModuleType('JGSL')
+		fake.surface_positions = lambda X: [list(p) for p in X]
+		fake.StdVectorXi = list
+		fake.StdVectorXd = list
+		fake.Clear_Gas_Bands = lambda: None
+		fake.Add_Gas_Band = lambda *args: None
+		sys.modules['JGSL'] = fake
+		from air_chain_adapter import AirChainAdapter
+		class Sim:
+			pass
+		sim = Sim()
+		bent = x.copy()
+		bent[:, 0] += 0.4*bent[:, 1]**2  # curved tube, so the flow must turn
+		sim.X = bent.tolist()
+		base = [0.0, -0.1, 0.0]*len(sim.X)
+		sim.bodyForce = list(base)
+		seen = []
+		with tempfile.TemporaryDirectory() as tmp:
+			mesh = Path(tmp)/'tube.obj'
+			mesh.write_text(''.join(f'f {a+1} {b+1} {c+1}\n' for a, b, c in faces))
+			adapter = AirChainAdapter(sim, mesh, 8, 9, config={'bands': 4, 'implicit_pressure': True,
+				'momentum_flux': True, 'p_fan_max': 300.0, 'Q_fan_max': 0.5})
+			def mechanics(dt):
+				seen.append(np.array(sim.bodyForce[:3*72]).reshape(72, 3)-np.array(base[:3*72]).reshape(72, 3))
+			for _ in range(3):
+				adapter.advance(1/240, mechanics)
+			with self.assertRaises(ValueError):
+				AirChainAdapter(sim, mesh, 8, 9, config={'bands': 4, 'momentum_flux': {'cap': 1}})
+		info = adapter.records[-1]['momentum']
+		np.testing.assert_allclose(seen[-1].sum(axis=0), info['momentum_net_force_n'], rtol=1e-9, atol=1e-12)
+		self.assertIn('max_face_momentum_flux_n', info)
+		# x = 0.4 y^2 curves toward +x (centre of curvature on +x); turning the flow
+		# pushes the walls to the outside of the bend, -x, which straightens it.
+		self.assertLess(info['momentum_net_force_n'][0], -1e-4)
+		self.assertEqual(sim.bodyForce, base)  # restored after each step
 
 
 if __name__ == '__main__':
