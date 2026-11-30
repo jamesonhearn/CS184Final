@@ -51,10 +51,18 @@ if marker not in s:
 	Export_Vector(m);''')
 exporter.write_text(s)
 PY
-cmake -S "$work/upstream" -B "$work/build" -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release -DLINEAR_SOLVER=EIGEN \
+# Project physics added to C-IPC (idempotent): implicit gas bands, network gas coupling,
+# wall suction, step control, normal air terms, fabric mechanics (FABRIC.h).
+"$work/venv/bin/python" "$root/tools/cipc-validation/patch_cipc_gas.py" "$work/upstream"
+# Linear solver: EIGEN (default, no extra dependency) or CHOLMOD (2.4-3x faster solve;
+# needs SuiteSparse, e.g. apt install libsuitesparse-dev): CIPC_LINEAR_SOLVER=CHOLMOD ./build.sh
+solver="${CIPC_LINEAR_SOLVER:-EIGEN}"
+build="$work/build"
+if [ "$solver" = CHOLMOD ]; then build="$work/build-cholmod"; fi
+cmake -S "$work/upstream" -B "$build" -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DLINEAR_SOLVER="$solver" \
   -DPYTHON_EXECUTABLE="$work/venv/bin/python" -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-cmake --build "$work/build" --target JGSL --parallel 2
+cmake --build "$build" --target JGSL --parallel "${CIPC_BUILD_JOBS:-2}"
 cmake -S "$root/air_model" -B "$work/air-build" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DBUILD_CIPC_PYTHON=ON \
   -Dpybind11_DIR="$("$work/venv/bin/python" -m pybind11 --cmakedir)" \

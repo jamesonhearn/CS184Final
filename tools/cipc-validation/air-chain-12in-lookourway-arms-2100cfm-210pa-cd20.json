@@ -1,0 +1,24 @@
+{
+  "comment": "Diagnostic copy of the 2100cfm-210pa config (2026-11-28): outside-air drag coefficient 2.0 (flat-plate-like upper bound for kinked/flattened sections) to test how much aerodynamic damping ends the sustained fold cycle.",
+  "bands": 64,
+  "arm_bands": 10,
+  "implicit_pressure": true,
+  "integrator": "implicit",
+  "p_fan_max": 210.0,
+  "Q_fan_max": 0.9911,
+  "Cd_out": 0.6,
+  "Cd_ring": 0.8,
+  "outside_air": {
+    "internal_added_mass": true,
+    "external_added_mass": true,
+    "drag_coefficient": 2.0
+  },
+  "momentum_flux": {
+    "spread_diameters": 1.0
+  },
+  "gas_coupling": "network",
+  "step_control": {
+    "max_mismatch_pa": 250,
+    "max_halvings": 2
+  }
+}

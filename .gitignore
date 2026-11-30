@@ -32,3 +32,10 @@ scratch/
 .vscode/
 .copilot/
 /.github/copilot-instructions.md
+
+# Air-chain session artifacts (already applied / local only)
+/airchain-*.patch
+/airchain-*.patch.txt
+/AIRCHAIN-SESSION-NOTES.md
+/*.xlsx
+/*.mp4

@@ -18,7 +18,13 @@ Physics (state these assumptions in any report):
     the textbook cylinder drag 1/2 rho C_d v^2 (2r) per unit length, because
     the integral of |cos|^3 over the circumference is 8/3. Linearized at the
     start of the step (semi-implicit), so it is unconditionally stable.
-  * No wake, vortex shedding, wind, ground effect or tangential (skin) drag.
+  * Ambient wind (optional, "ambient_wind"): drag acts on the wall velocity
+    relative to a uniform horizontal wind u(t) = mean + gust, with the gust an
+    Ornstein-Uhlenbeck process (rms gust_rms_m_s, correlation time
+    gust_time_s, fixed seed), so runs are reproducible. Uniform in space: no
+    shear layer, no spatial coherence model, no pressure-gradient (Froude-Krylov)
+    force on the tube from accelerating air.
+  * No wake, vortex shedding, ground effect or tangential (skin) drag.
 
 The C-IPC side (GAS_BANDS.h, Set_Normal_Air) adds 1/2 k (n.x - t)^2 per vertex
 with k = m_a + h*b and t = (m_a*n.(x_n + h v_n) + h*b*n.x_n)/k, which is the
@@ -29,7 +35,9 @@ import numpy as np
 from air_chain import ring_vector_area
 
 
-DEFAULTS = {'internal_added_mass': True, 'external_added_mass': True, 'drag_coefficient': 1.2}
+DEFAULTS = {'internal_added_mass': True, 'external_added_mass': True, 'drag_coefficient': 1.2, 'ambient_wind': None,
+	'added_mass_carry': 'momentum'}
+WIND_KEYS = {'mean_m_s', 'gust_rms_m_s', 'gust_time_s', 'seed', 'comment'}
 LOCAL_DRAG_FACTOR = 0.75  # C_loc / C_d for a circular section (3/4 = 2 / (8/3))
 
 
@@ -62,17 +70,42 @@ class NormalAir:
 			raise ValueError('drag_coefficient must be finite and nonnegative')
 		self.layout = layout
 		self.rho_atm = float(rho_atm)
-		self.count = layout.columns*layout.rows
-		rows = np.arange(self.count)//layout.columns
-		# Rest radius per row from the ring's own vector area; cap rows (concentric
-		# rings of a flat cap, beyond the torso) inherit the top torso ring's radius.
-		rest_x = np.asarray(rest_x, dtype=float)
-		radius = [math.sqrt(float(np.linalg.norm(ring_vector_area(rest_x, layout.ring(min(row, layout.torso_top)))[0]))/math.pi)
-			for row in range(layout.rows)]
-		self.rest_radius = np.array(radius)[rows]
-		self.vertex_band = np.array([layout.row_band(r) for r in rows])
+		self.count = layout.vertex_count
+		# Rest radius of each vertex's own cross-section (torso ring, arm ring, or
+		# the top torso ring for flat-cap rows) and the band that owns it.
+		self.rest_radius = layout.vertex_rest_radius(rest_x)
+		self.vertex_band = layout.vertex_bands()
 		self.rest_band_lengths = np.maximum(np.asarray(rest_band_lengths, dtype=float), 1e-9)
 		self.c_loc = LOCAL_DRAG_FACTOR*cd
+		if self.settings['added_mass_carry'] not in ('momentum', 'velocity'):
+			raise ValueError("added_mass_carry is 'momentum' or 'velocity'")
+		# (normal, added mass) per vertex used in the last step: the air's normal
+		# momentum carried into the next step (see entries()).
+		self.previous = None
+		wind = self.settings.get('ambient_wind')
+		self.wind = None
+		if wind:
+			unknown = set(wind)-WIND_KEYS
+			if unknown:
+				raise ValueError('Unknown ambient_wind settings: ' + ', '.join(sorted(unknown)))
+			mean = np.asarray(wind.get('mean_m_s', [0.0, 0.0]), dtype=float)
+			if mean.shape != (2,):
+				raise ValueError('ambient_wind mean_m_s is [x, z] (horizontal) in m/s')
+			rms, tau = float(wind.get('gust_rms_m_s', 0.0)), float(wind.get('gust_time_s', 1.0))
+			if not (rms >= 0 and tau > 0 and np.isfinite(mean).all()):
+				raise ValueError('ambient_wind needs gust_rms_m_s >= 0 and gust_time_s > 0')
+			self.wind = {'mean': mean, 'rms': rms, 'tau': tau, 'rng': np.random.default_rng(int(wind.get('seed', 0))),
+				'gust': np.zeros(2)}
+
+	def wind_velocity(self, h):
+		"""Current ambient wind (3D, horizontal) and advance the gust by h."""
+		if self.wind is None:
+			return np.zeros(3)
+		w = self.wind
+		u = w['mean']+w['gust']
+		a = math.exp(-h/w['tau'])
+		w['gust'] = a*w['gust']+w['rms']*math.sqrt(max(0.0, 1-a*a))*w['rng'].standard_normal(2)
+		return np.array([u[0], 0.0, u[1]])
 
 	def entries(self, x, v, h, band_mass, band_volume):
 		"""Per-vertex (n, k, t) for the coming step, plus diagnostics."""
@@ -88,10 +121,40 @@ class NormalAir:
 			mu += self.rho_atm*self.rest_radius
 		added = mu*area
 		vn = np.einsum('ij,ij->i', n, v)
-		drag = 0.5*self.rho_atm*self.c_loc*area*np.abs(vn)  # f = -drag*v_n along n
+		# Air carried into this step. At the end of the last step the air moved with
+		# the wall along the old normal: momentum P = m_old (n_old.v) n_old, kinetic
+		# energy 1/2 m_old (n_old.v)^2.
+		#  'velocity' (original): the air starts the step at the wall's velocity along
+		#    the new normal, n.v. When normals turn (creases, whips) this hands the air
+		#    the fabric's tangential velocity, and when a band refills (m grows) the
+		#    new air starts at the wall speed: both create kinetic energy from nothing.
+		#  'momentum': the air keeps its own momentum, P.n along the new normal, shared
+		#    over max(m_old, m): air entering a refilling band (axially, no normal
+		#    momentum) must be accelerated by the wall; air leaving a collapsing band
+		#    takes its momentum with it (the rest keeps its speed). Never creates
+		#    energy; for a smooth motion it differs from the exact added-mass
+		#    Lagrangian by O(dt).
+		carried = vn
+		previous_ke = None
+		if self.previous is not None and self.previous[0].shape == n.shape:
+			n_old, m_old = self.previous
+			vn_old = np.einsum('ij,ij->i', n_old, v)
+			previous_ke = float(0.5*(m_old*vn_old**2).sum())
+			if self.settings['added_mass_carry'] == 'momentum':
+				turn = np.einsum('ij,ij->i', n_old, n)
+				carried = np.where(added > 0, m_old*vn_old*turn/np.maximum(np.maximum(added, m_old), 1e-300), 0.0)
+		self.previous = (n, added)
+		wind = self.wind_velocity(h)
+		un = n@wind
+		rel = vn-un
+		drag = 0.5*self.rho_atm*self.c_loc*area*np.abs(rel)  # f = -drag*(v_n - u_n) along n
 		k = added+h*drag
 		xn = np.einsum('ij,ij->i', n, x)
-		t = np.where(k > 0, (added*(xn+h*vn)+h*drag*xn)/np.where(k > 0, k, 1), xn)
-		info = {'added_mass_kg': float(added.sum()), 'drag_power_w': float((drag*vn**2).sum()),
+		t = np.where(k > 0, (added*(xn+h*carried)+h*drag*(xn+h*un))/np.where(k > 0, k, 1), xn)
+		info = {'added_mass_kg': float(added.sum()), 'drag_power_w': float((drag*rel**2).sum()),
+			'added_kinetic_j': float(0.5*(added*carried**2).sum()),
+			'added_mass_injection_j': float(0.5*(added*carried**2).sum()-previous_ke) if previous_ke is not None else 0.0,
 			'max_normal_speed_m_s': float(np.abs(vn).max()) if len(vn) else 0.0}
+		if self.wind is not None:
+			info['wind_m_s'] = [float(wind[0]), float(wind[2])]
 		return n, k, t, info

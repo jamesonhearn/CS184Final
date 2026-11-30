@@ -10,16 +10,78 @@ from geometry import generate, read_vertices, stretch_range, write_obj
 from material import constitutive_from_profile, exclude_fixed_obstacle_gravity, from_profile, initialize, native_material
 
 
-def bend_vertices(vertices, height, elevation, degrees):
+def bend_vertices(vertices, height, elevation, degrees, azimuth_degrees=0.0, radius=0.0):
+	"""Smooth bend of `degrees` over the height, toward the horizontal direction at
+	`azimuth_degrees` from +x (0 = +x, the right arm; 90 = +z).
+
+	With `radius` (the tube radius) the fibre on the outside of the bend keeps its
+	length and the inside is shortened (fabric can gather but is stretch-limited):
+	a centreline arc bend stretches the outer fibre by r*theta/L, which exceeds a
+	2 % stretch limit beyond ~20 deg for a 12 in, 10 ft tube and leaves C-IPC
+	without a feasible start. radius=0 gives the plain centreline bend."""
 	if degrees == 0:
 		return list(vertices)
-	curvature = math.radians(degrees) / height
+	theta = math.radians(degrees)
+	centre_radius = height / theta - radius  # centreline radius; outer fibre radius = height/theta
+	ca, sa = math.cos(math.radians(azimuth_degrees)), math.sin(math.radians(azimuth_degrees))
 	result = []
 	for x, y, z in vertices:
-		angle = curvature * (y - elevation)
-		result.append(((1 - math.cos(angle)) / curvature + x * math.cos(angle),
-			elevation + math.sin(angle) / curvature - x * math.sin(angle), z))
+		u, w = ca*x + sa*z, -sa*x + ca*z  # u along the bend direction
+		angle = (y - elevation) * theta / height
+		ub = centre_radius * (1 - math.cos(angle)) + u * math.cos(angle)
+		yb = elevation + centre_radius * math.sin(angle) - u * math.sin(angle)
+		result.append((ca*ub - sa*w, yb, sa*ub + ca*w))
 	return result
+
+
+def carry_arms_rigidly(vertices, bent, arms_report, height, elevation, degrees, azimuth_degrees, radius=0.0):
+	"""Move each arm (rings 1..) with the torso's local frame at its slot: the
+	bend's rotation there and its fibre shortening factor (R - u)/(R + r) <= 1
+	along the torso axis, so the arm is never stretched. Applying the bend
+	formula itself to the arm stretches an arm that lies outside the bend.
+	A slot spanning several torso rows (finer meshes) bends with the torso, so
+	its loop departs slightly (sub-millimetre) from the rigid motion; that
+	offset is faded into the arm over about one arm diameter (smoothstep in
+	arc length) so the root strip is not stretched."""
+	theta = math.radians(degrees)
+	centre_radius = height / theta - radius
+	ca, sa = math.cos(math.radians(azimuth_degrees)), math.sin(math.radians(azimuth_degrees))
+	out = list(bent)
+	for arm in arms_report["arms"]:
+		slot = arm["rings"][0]
+		c = [sum(vertices[i][k] for i in slot)/len(slot) for k in range(3)]
+		cb = [sum(bent[i][k] for i in slot)/len(slot) for k in range(3)]
+		a = (c[1] - elevation) * theta / height
+		u0 = ca*c[0] + sa*c[2]
+		shorten = (centre_radius - u0) / (centre_radius + radius)
+		cu, cw = ca*cb[0] + sa*cb[2], -sa*cb[0] + ca*cb[2]
+		def rigid(i):
+			x, y, z = vertices[i]
+			du = ca*(x - c[0]) + sa*(z - c[2])
+			dw = -sa*(x - c[0]) + ca*(z - c[2])
+			dy = (y - c[1]) * shorten
+			ub = cu + du*math.cos(a) + dy*math.sin(a)
+			yb = cb[1] - du*math.sin(a) + dy*math.cos(a)
+			wb = cw + dw
+			return (ca*ub - sa*wb, yb, sa*ub + ca*wb)
+		offset = [[bent[i][k] - rigid(i)[k] for k in range(3)] for i in slot]
+		rings = arm["rings"]
+		centres = [[sum(vertices[i][k] for i in ring)/len(ring) for k in range(3)] for ring in rings]
+		arc = [0.0]
+		for j in range(1, len(rings)):
+			arc.append(arc[-1] + math.dist(centres[j], centres[j-1]))
+		blend = 2.0*math.sqrt(sum((vertices[i][k]-centres[1][k])**2 for i in rings[1] for k in range(3))/len(rings[1]))
+		lip = arm.get("lip", [])
+		rings = rings + lip
+		arc = arc + [arc[-1]]*len(lip)
+		for j, ring in enumerate(rings[1:], start=1):
+			w = min(1.0, arc[j]/blend) if blend > 0 else 1.0
+			keep = 1.0 - w*w*(3 - 2*w)
+			for n, i in enumerate(ring):
+				r = rigid(i)
+				d = offset[n] if len(ring) == len(slot) else (0.0, 0.0, 0.0)
+				out[i] = tuple(r[k] + keep*d[k] for k in range(3))
+	return out
 
 
 def make_tube(path, columns, rows):
@@ -46,6 +108,51 @@ def make_tube(path, columns, rows):
 	return vertices
 
 
+# Woven polyester filament fabrics: Kawabata tensile resilience RT 63-74 % (Singha & Behera,
+# Indian J. Fibre Text. Res. 43 (2018) 53-58, Table 3). Internal friction proportional to
+# tension gives RT = (1 - mu_h) / (1 + mu_h); RT = 0.69 -> mu_h = 0.18.
+DEFAULT_FABRIC_HYSTERESIS = 0.18
+
+
+def fabric_from_profile(profile, args):
+	"""Fabric mechanics settings: profile "fabric" object, then command-line overrides."""
+	values = dict(profile.get("fabric", {})) if profile else {}
+	unknown = set(values) - {"membrane", "tension_field_smoothing", "hysteresis", "hysteresis_form", "hysteresis_stretch_eps",
+		"hysteresis_rate_eps_per_s", "viscous_beta_s", "provenance"}
+	if unknown:
+		raise ValueError(f"unknown fabric settings: {sorted(unknown)}")
+	woven = profile is not None and profile.get("reference_family") != "cros-film-v1"
+	settings = {
+		"membrane": values.get("membrane", "tension-field"),
+		# softplus width in stretch: C-infinity transitions taut/wrinkled/slack (Newton), <= ~0.01 N/m residual stress
+		"tension_field_smoothing": float(values.get("tension_field_smoothing", 1e-3)),
+		"hysteresis": float(values.get("hysteresis", DEFAULT_FABRIC_HYSTERESIS if woven else 0.0)),
+		"hysteresis_form": values.get("hysteresis_form", "lagged"),
+		"hysteresis_stretch_eps": float(values.get("hysteresis_stretch_eps", 1e-5)),
+		"hysteresis_rate_eps_per_s": float(values.get("hysteresis_rate_eps_per_s", 1e-4)),
+		"viscous_beta_s": float(values.get("viscous_beta_s", 0.0)),
+	}
+	if args.membrane_model is not None:
+		settings["membrane"] = args.membrane_model
+	if args.fabric_hysteresis is not None:
+		settings["hysteresis"] = args.fabric_hysteresis
+	if args.fabric_viscous_beta is not None:
+		settings["viscous_beta_s"] = args.fabric_viscous_beta
+	if args.fabric_hysteresis_form is not None:
+		settings["hysteresis_form"] = args.fabric_hysteresis_form
+	if settings["hysteresis_form"] not in ("lagged", "implicit"):
+		raise ValueError("fabric hysteresis_form is lagged or implicit")
+	if settings["membrane"] not in ("tension-field", "neo-hookean"):
+		raise ValueError("fabric membrane is tension-field or neo-hookean")
+	for key in ("tension_field_smoothing", "hysteresis", "hysteresis_stretch_eps", "hysteresis_rate_eps_per_s", "viscous_beta_s"):
+		if not (math.isfinite(settings[key]) and settings[key] >= 0):
+			raise ValueError(f"fabric {key} must be finite and >= 0")
+	if settings["hysteresis"] >= 1:
+		raise ValueError("fabric hysteresis must be < 1 (RT = (1-mu)/(1+mu))")
+	settings["tensile_resilience"] = (1-settings["hysteresis"])/(1+settings["hysteresis"])
+	return settings
+
+
 def main():
 	parser = argparse.ArgumentParser()
 	parser.add_argument("--upstream", type=Path, required=True)
@@ -66,9 +173,20 @@ def main():
 	parser.add_argument("--poisson", type=float)
 	parser.add_argument("--contact-thickness", type=float)
 	parser.add_argument("--contact-activation", type=float)
+	fabric_options = parser.add_argument_group("fabric mechanics (FABRIC.h; reference profiles; profile key \"fabric\")")
+	fabric_options.add_argument("--membrane-model", choices=("tension-field", "neo-hookean"),
+		help="tension-field (default): no stress in compression, as woven fabric wrinkles; neo-hookean: C-IPC's original membrane")
+	fabric_options.add_argument("--fabric-hysteresis", type=float,
+		help="internal friction coefficient mu_h; tensile resilience RT = (1-mu_h)/(1+mu_h); default 0.18 (RT 0.69, woven polyester filament fabric)")
+	fabric_options.add_argument("--fabric-hysteresis-form", choices=("lagged", "implicit"),
+		help="lagged (default): friction viscosity lagged on the previous step's stretch rate (fast); implicit: mollified |rate| inside the step (IPC style, slower)")
+	fabric_options.add_argument("--fabric-viscous-beta", type=float,
+		help="optional stiffness-proportional viscous damping coefficient, s (default 0)")
 	initial_options = parser.add_mutually_exclusive_group()
 	initial_options.add_argument("--perturbation-amplitude", type=float)
 	initial_options.add_argument("--initial-bend-degrees", type=float)
+	parser.add_argument("--initial-bend-azimuth", type=float,
+		help="direction of the initial bend, degrees from +x (the right arm) toward +z; profile key initial_bend_azimuth_degrees, default 0")
 	floor_options = parser.add_mutually_exclusive_group()
 	floor_options.add_argument("--floor", dest="floor", action="store_true")
 	floor_options.add_argument("--no-floor", dest="floor", action="store_false")
@@ -79,6 +197,15 @@ def main():
 	pressure_options.add_argument("--air-chain-config", type=Path,
 		help="multi-band axial air chain (air_chain.py); pure Python, no C++ rebuild")
 	parser.add_argument("--air-module-dir", type=Path)
+	arm_options = parser.add_argument_group("arms (side branches; defaults from the visual samples)")
+	arm_options.add_argument("--arms", action="store_true",
+		help="add two arms through side slots; needs a profile and works with --air-chain-config")
+	arm_options.add_argument("--arm-angle", type=float, help="arm direction from vertical, degrees (default 35)")
+	arm_options.add_argument("--arm-height-fraction", type=float, help="arm root height / torso height (default 0.75)")
+	arm_options.add_argument("--arm-length-fraction", type=float, help="arm length / torso height (default 0.31)")
+	arm_options.add_argument("--arm-diameter-fraction", type=float, help="arm diameter / torso diameter (default 0.45)")
+	arm_options.add_argument("--arm-outlet-radius-fraction", type=float,
+		help="arm-end opening radius / arm radius: rounded lip ring (default 0.775, from the 10 ft product's 20-25 %% radius reduction; 1 = open end)")
 	args = parser.parse_args()
 	profile = json.loads(args.profile.read_text()) if args.profile else None
 	reference = profile is not None and "material" in profile
@@ -135,6 +262,8 @@ def main():
 		parser.error("positive frames, at least four columns and three rows required")
 	if not math.isfinite(args.extension_limit) or args.extension_limit <= 1:
 		parser.error("extension limit must be finite and greater than 1")
+	if args.arms and (args.prescribed_pressure_pa is not None or args.air_config is not None):
+		parser.error("--arms works with --air-chain-config (the lumped pressure adapter assumes one tube)")
 	upstream = args.upstream.resolve()
 	air_config = json.loads(args.air_config.read_text()) if args.air_config else None
 	chain_config = json.loads(args.air_chain_config.read_text()) if args.air_chain_config else None
@@ -146,6 +275,25 @@ def main():
 	mesh = output / "tube.obj"
 	if profile:
 		vertices, faces, geometry_report = generate(profile, args.columns, args.rows)
+		if args.arms:
+			from armed_geometry import add_arms, check_mesh
+			arm_settings = {key: value for key, value in (
+				("angle_deg", args.arm_angle), ("height_fraction", args.arm_height_fraction),
+				("length_fraction", args.arm_length_fraction), ("diameter_fraction", args.arm_diameter_fraction),
+				("outlet_radius_fraction", args.arm_outlet_radius_fraction))
+				if value is not None}
+			try:
+				vertices, faces, arms_report = add_arms(vertices, faces, geometry_report, args.columns, args.rows, arm_settings)
+				mesh_check = check_mesh(vertices, faces, arms_report, args.columns, args.rows)
+			except ValueError as error:
+				parser.error(str(error))
+			head = arms_report["torso_grid"][args.rows-1]
+			geometry_report.update({
+				"arms": {key: value for key, value in arms_report.items() if key != "torso_grid"},
+				"torso_grid": arms_report["torso_grid"],
+				"surface_area_m2": mesh_check["surface_area_m2"], "vertices": len(vertices),
+				"triangles": len(faces), "boundary_loops": 4, "outlet_vertex_indices": head,
+			})
 		if reference:
 			elevation = 0.45 if args.floor else 0.0
 			vertices = [(x, y + elevation, z) for x, y, z in vertices]
@@ -158,6 +306,8 @@ def main():
 			})
 		write_obj(mesh, vertices, faces)
 	else:
+		if args.arms:
+			parser.error("--arms requires a profile")
 		vertices = make_tube(mesh, args.columns, args.rows)
 		geometry_report = {"height_m": 2.0, "nominal_circumference_m": 1.0}
 	if args.geometry_only:
@@ -175,21 +325,81 @@ def main():
 	sys.argv = ["cipc_tube"]
 	class AcceptedStepSimulation(FEMDiscreteShellBase):
 		adapter = None
-		def advance_one_time_step(self, dt):
+		def advance_one_frame(self, f):
+			# Upstream's frame loop with a round-off tolerance. frame_dt / dt = 8 is
+			# exact in theory, but the remainder after the full steps came out a
+			# hair above dt, so upstream split the last step into two halves every
+			# frame. A periodic step-length change excites the step-size-dependent
+			# coupling (sealed gas bands within a native step) 30 times a second.
+			from JGSL import TIMER_FLUSH, Get_Parameter
+			remain_dt = self.frame_dt
+			tol = 1e-9*self.dt
+			while remain_dt > tol:
+				if remain_dt > self.dt*2+tol:
+					current_dt = self.dt
+				elif remain_dt > self.dt+tol:
+					current_dt = remain_dt/2
+				else:
+					current_dt = remain_dt
+				self.advance_one_time_step(current_dt)
+				print("Advance dt with %.2e" % current_dt)
+				remain_dt -= current_dt
+				TIMER_FLUSH(f, self.frame_num, self.frame_dt-remain_dt, self.frame_dt)
+				if Get_Parameter("Terminate", False):
+					break
+		def native_step(self, h):
+			# Fabric damping/hysteresis are lagged on the state at the start of each native step.
+			if getattr(self, 'fabric_lagged', False):
+				self.fabric_jgsl.Set_Fabric_Step_Start(self.X, h)
+			super(AcceptedStepSimulation, self).advance_one_time_step(h)
+
+		def advance_one_time_step(self, dt, depth=0):
 			nominal_dt = self.dt
 			self.dt = dt
 			try:
-				if self.adapter:
-					self.adapter.advance(dt, lambda h: super(AcceptedStepSimulation, self).advance_one_time_step(h))
+				control = getattr(self.adapter, 'step_control', None) if self.adapter else None
+				if control and control['enabled'] and depth < self.control_depth:
+					# Recently needed this depth: split without trying the larger step.
+					self.advance_one_time_step(dt/2, depth+1)
+					self.advance_one_time_step(dt/2, depth+1)
+					return
+				if control and control['enabled'] and depth < control['max_halvings']:
+					# Step control: snapshot, step, check the coupling; on failure restore
+					# and redo the step as two halves (see AirChainAdapter.check_step).
+					jgsl = self.adapter.jgsl
+					jgsl.Save_Mechanics_State(self.X, self.nodeAttr)
+					kappa_s, kappa = [self.kappa_s[i] for i in range(2)], [self.kappa[i] for i in range(3)]
+					state = self.adapter.save_state()
+					self.adapter.advance(dt, self.native_step)
+					mismatch = self.adapter.check_step()
+					if mismatch is not None and mismatch > control['max_mismatch_pa']:
+						jgsl.Restore_Mechanics_State(self.X, self.nodeAttr)
+						self.kappa_s, self.kappa = Vector2d(*kappa_s), Vector3d(*kappa)
+						self.adapter.restore_state(state)
+						self.rejected_steps.append({'dt_s': dt, 'mismatch_pa': mismatch, 'depth': depth})
+						self.control_depth, self.control_successes = max(self.control_depth, depth+1), 0
+						print("Step control: coupling mismatch %.0f Pa, redoing dt %.2e as two halves" % (mismatch, dt))
+						self.advance_one_time_step(dt/2, depth+1)
+						self.advance_one_time_step(dt/2, depth+1)
+						return
+				elif self.adapter:
+					self.adapter.advance(dt, self.native_step)
 				else:
-					super().advance_one_time_step(dt)
+					self.native_step(dt)
 				self.native_step_durations.append(self.dt)
 				self.barrier_coefficients.append(self.kappa_s[0])
+				if control and control['enabled'] and depth == self.control_depth and depth > 0:
+					# Try the next larger step again after 8 accepted steps at this depth.
+					self.control_successes += 1
+					if self.control_successes >= 8:
+						self.control_depth, self.control_successes = depth-1, 0
 			finally:
 				self.dt = nominal_dt
 
 	sim = AcceptedStepSimulation("double", 3)
 	sim.native_step_durations = []
+	sim.rejected_steps = []
+	sim.control_depth, sim.control_successes = 0, 0
 	sim.barrier_coefficients = []
 	sim.output_folder = str(output) + os.sep
 	sim.dt = args.dt
@@ -223,6 +433,20 @@ def main():
 	membrane_multiplier = 0.01 if args.mode == "strain-limited" else 1.0
 	if reference:
 		initialize(sim, material, activation_distance=args.contact_activation, strain_limit=strain_limit)
+		import JGSL as fabric_jgsl
+		fabric_settings = fabric_from_profile(profile, args)
+		if not hasattr(fabric_jgsl, "Set_Fabric_Tension_Field"):
+			if fabric_settings["membrane"] != "neo-hookean" or fabric_settings["hysteresis"] or fabric_settings["viscous_beta_s"]:
+				raise SystemExit("This JGSL build has no fabric mechanics: run patch_cipc_gas.py and rebuild JGSL "
+					"(or pass --membrane-model neo-hookean --fabric-hysteresis 0)")
+		else:
+			fabric_jgsl.Set_Fabric_Tension_Field(fabric_settings["membrane"] == "tension-field")
+			fabric_jgsl.Set_Fabric_Tension_Field_Smoothing(fabric_settings["tension_field_smoothing"])
+			fabric_jgsl.Set_Fabric_Hysteresis(fabric_settings["hysteresis"], fabric_settings["hysteresis_stretch_eps"])
+			fabric_jgsl.Set_Fabric_Hysteresis_Form(fabric_settings["hysteresis_form"] == "lagged", fabric_settings["hysteresis_rate_eps_per_s"])
+			fabric_jgsl.Set_Fabric_Damping(fabric_settings["viscous_beta_s"])
+			sim.fabric_jgsl = fabric_jgsl
+			sim.fabric_lagged = bool(fabric_settings["hysteresis"] or fabric_settings["viscous_beta_s"])
 		# The floor is a fixed obstacle, not an additional fabric specimen.
 		if args.floor:
 			exclude_fixed_obstacle_gravity(sim, range(len(vertices), len(vertices) + 4))
@@ -240,11 +464,20 @@ def main():
 	lines = mesh.read_text().splitlines()
 	amplitude = args.perturbation_amplitude if args.perturbation_amplitude is not None else 0.01
 	bend_degrees = args.initial_bend_degrees
+	bend_azimuth = args.initial_bend_azimuth
+	if bend_azimuth is None:
+		bend_azimuth = float(profile.get("initial_bend_azimuth_degrees", 0.0)) if reference else 0.0
+	if not math.isfinite(bend_azimuth):
+		parser.error("--initial-bend-azimuth must be finite")
 	if not reference and bend_degrees is None:
 		bend_degrees = 1.0
 	if bend_degrees is not None:
 		initial_vertices = bend_vertices(vertices, geometry_report["height_m"],
-			elevation if reference else 0, bend_degrees)
+			elevation if reference else 0, bend_degrees, bend_azimuth,
+			0.5*float(profile["diameter_m"]) if reference else 0.0)
+		if args.arms and bend_degrees:
+			initial_vertices = carry_arms_rigidly(vertices, initial_vertices, arms_report, geometry_report["height_m"],
+				elevation if reference else 0, bend_degrees, bend_azimuth, 0.5*float(profile["diameter_m"]))
 	else:
 		initial_vertices = [(x + amplitude * profile["diameter_m"] * math.sin(
 			math.pi * (y - elevation) / (2 * profile["height_m"])), y, z)
@@ -263,7 +496,17 @@ def main():
 		from air_chain_adapter import AirChainAdapter
 		cap_rows = int(geometry_report.get("profile", {}).get("cap_radial_segments", 0)) \
 			if geometry_report.get("outlet_shape") == "flat_cap" else 0
-		sim.adapter = AirChainAdapter(sim, mesh, args.columns, args.rows, config=chain_config, cap_rows=cap_rows)
+		layout = None
+		if args.arms:
+			from armed_geometry import ArmedLayout
+			layout = ArmedLayout(args.columns, args.rows, faces, arms_report, bands=chain_config.get("bands", 8),
+				arm_bands=chain_config.get("arm_bands", 8), cap_rows=chain_config.get("cap_rows", cap_rows))
+			geometry_report["face_bands"] = layout.face_bands().tolist()
+			geometry_report["arms"]["band_ranges"] = [[layout.arm_offset[a], layout.arm_offset[a]+len(layout.arm_cuts[a])-1]
+				for a in range(len(layout.arms))]
+			geometry_report["arms"]["shoulder_band"] = layout.shoulder
+		sim.adapter = AirChainAdapter(sim, mesh, args.columns, args.rows, config=chain_config, cap_rows=cap_rows,
+			layout=layout)
 		# Stream each step's air record so a cancelled run keeps its history.
 		sim.adapter.records_path = output / "coupling.jsonl"
 		sim.adapter.records_path.write_text("")
@@ -330,6 +573,11 @@ def main():
 			"perturbation_amplitude_diameters": amplitude,
 			"gravity_m_s2": 9.80665,
 			"provenance": profile.get("provenance", {}),
+			"fabric_mechanics": {**fabric_settings,
+				"membrane_note": "tension-field: relaxed Neo-Hookean (no stress in compression; wrinkling), FABRIC.h",
+				"hysteresis_note": "internal friction ~ lagged principal tension; RT = (1-mu)/(1+mu); Singha & Behera 2018 RT 63-74 %"},
+			**({"membrane_energy": "tension-field relaxed Neo-Hookean (FABRIC.h) plus coupled upper singular-value barrier"}
+				if fabric_settings["membrane"] == "tension-field" else {}),
 			"sensitivity_envelope": profile.get("sensitivity_envelope"),
 			"warning": "Declared reference assumptions; not product calibration.",
 		})
@@ -337,6 +585,7 @@ def main():
 		metadata.update({
 			"initial_tip_tangent_lean_degrees": bend_degrees,
 			"initial_perturbation": "smooth centerline bend" if bend_degrees else "none",
+			"initial_bend_azimuth_degrees": bend_azimuth if bend_degrees else None,
 			"perturbation_amplitude_diameters": None,
 			"initial_shape_is_rest_shape": False,
 		})
@@ -351,6 +600,8 @@ def main():
 		"accepted_time_s": sim.t,
 		"native_integrated_time_s": math.fsum(sim.native_step_durations),
 		"native_step_count": len(sim.native_step_durations),
+		"step_control_rejections": len(sim.rejected_steps),
+		"step_control_rejected": sim.rejected_steps[:200],
 		"native_substep_dt_range_s": [min(sim.native_step_durations), max(sim.native_step_durations)],
 		"strain_barrier_initial_coefficient_pa": initial_barrier_coefficient,
 		"strain_barrier_final_coefficient_pa": sim.kappa_s[0],

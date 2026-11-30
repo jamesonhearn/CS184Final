@@ -31,7 +31,8 @@ def main():
 	geometry = meta.get('geometry', {})
 	columns = meta.get('columns', geometry.get('columns'))
 	rows = meta.get('rows', geometry.get('rows'))
-	count = columns*rows
+	# Armed meshes store their vertex count and per-face bands (the torso is not a full grid).
+	count = int(geometry.get('vertices', columns*rows)) if 'face_bands' in geometry else columns*rows
 	# coupling.json is written at the end of a run; coupling.jsonl is streamed per
 	# step, so a cancelled run can still be rendered up to its last step.
 	if (args.run_dir/'coupling.json').exists():
@@ -48,8 +49,11 @@ def main():
 			raise SystemExit('No air records in coupling.jsonl')
 	faces = np.array([[int(v)-1 for v in line.split()[1:4]] for line in (args.run_dir/'tube.obj').read_text().splitlines()
 		if line.startswith('f ')])
-	cuts = records[0]['band_rows']
-	face_band = np.searchsorted(np.asarray(cuts[1:-1]), faces.min(axis=1)//columns, side='right')
+	if 'face_bands' in geometry:
+		face_band = np.asarray(geometry['face_bands'], dtype=int)
+	else:
+		cuts = records[0]['band_rows']
+		face_band = np.searchsorted(np.asarray(cuts[1:-1]), faces.min(axis=1)//columns, side='right')
 	times = np.cumsum([r['dt_s'] for r in records])
 	pressure = np.array([r['gauge_pressures_pa'] for r in records])
 	throat = np.array([r['throat_areas_m2'] for r in records])/np.array(records[0]['throat_areas_m2'])
