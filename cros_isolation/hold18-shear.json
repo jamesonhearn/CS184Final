@@ -1,0 +1,31 @@
+{
+ "comment": "Cros 2.9 cm x 0.95 m isolation: blower held at relative speed 0.45 (exit ~18 m/s; fan_ramp_s 1000 s keeps it constant over the run) after 0.5 s air pre-flow through the held tube. Same assumed blower as air-chain-cros-029-v120 (2500 Pa shutoff). Darcy wall-shear traction on.",
+ "bands": 64,
+ "implicit_pressure": true,
+ "integrator": "implicit",
+ "p_fan_max": 2500,
+ "Q_fan_max": 0.042034,
+ "Cd_out": 0.6,
+ "Cd_ring": 0.8,
+ "outside_air": {
+  "internal_added_mass": true,
+  "external_added_mass": true,
+  "drag_coefficient": 1.2
+ },
+ "momentum_flux": {
+  "spread_diameters": 1.0
+ },
+ "gas_coupling": "network",
+ "step_control": {
+  "max_mismatch_pa": 250,
+  "max_halvings": 2
+ },
+ "fan_ramp_s": 1000.0,
+ "fan_ramp_shape": "smooth",
+ "preflow_s": 0.5,
+ "fan_speed_start": 0.45,
+ "wall_flow_loads": {
+  "static_pressure": false,
+  "wall_shear": true
+ }
+}

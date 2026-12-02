@@ -1,0 +1,22 @@
+{
+  "comment": "Diagnostic copy of the 2100cfm-210pa config (2026-11-30): air momentum loads off (no turning/Coriolis forces), to test whether the sustained swing needs them.",
+  "bands": 64,
+  "arm_bands": 10,
+  "implicit_pressure": true,
+  "integrator": "implicit",
+  "p_fan_max": 210.0,
+  "Q_fan_max": 0.9911,
+  "Cd_out": 0.6,
+  "Cd_ring": 0.8,
+  "outside_air": {
+    "internal_added_mass": true,
+    "external_added_mass": true,
+    "drag_coefficient": 1.2
+  },
+  "momentum_flux": false,
+  "gas_coupling": "network",
+  "step_control": {
+    "max_mismatch_pa": 250,
+    "max_halvings": 2
+  }
+}

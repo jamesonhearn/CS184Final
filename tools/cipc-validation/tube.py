@@ -123,7 +123,13 @@ def fabric_from_profile(profile, args):
 		raise ValueError(f"unknown fabric settings: {sorted(unknown)}")
 	woven = profile is not None and profile.get("reference_family") != "cros-film-v1"
 	settings = {
-		"membrane": values.get("membrane", "tension-field"),
+		# Woven fabric buckles under almost no compression (tension field); a polymer
+		# film (Cros et al.) carries compression as a thin shell until it buckles, which
+		# the Neo-Hookean membrane with bending represents. With the tension field the
+		# Cros film tube creased from any 5-10 deg bend within 0.2 s (mesh and 10x
+		# bending stiffness made no difference); with Neo-Hookean it swings as a smooth
+		# beam (cros_isolation set 5, 2026-12-01).
+		"membrane": values.get("membrane", "tension-field" if woven else "neo-hookean"),
 		# softplus width in stretch: C-infinity transitions taut/wrinkled/slack (Newton), <= ~0.01 N/m residual stress
 		"tension_field_smoothing": float(values.get("tension_field_smoothing", 1e-3)),
 		"hysteresis": float(values.get("hysteresis", DEFAULT_FABRIC_HYSTERESIS if woven else 0.0)),
@@ -162,6 +168,10 @@ def main():
 	parser.add_argument("--frames", type=int, default=60)
 	parser.add_argument("--columns", type=int, default=20)
 	parser.add_argument("--rows", type=int)
+	parser.add_argument("--base-collar-height", type=float, default=0.0,
+		help="rigid base collar, m: torso rings up to this height above the inlet are held fixed, as if the "
+			"fabric were sleeved over a rigid band (commercial blowers vary; 0.076-0.152 m = 3-6 in). Rounded to "
+			"whole mesh rows; 0 = the inlet ring only (default)")
 	parser.add_argument("--mode", choices=("baseline", "strain-limited", "reference"))
 	parser.add_argument("--extension-limit", type=float)
 	parser.add_argument("--strain-barrier-surface-stiffness", type=float)
@@ -294,6 +304,21 @@ def main():
 				"surface_area_m2": mesh_check["surface_area_m2"], "vertices": len(vertices),
 				"triangles": len(faces), "boundary_loops": 4, "outlet_vertex_indices": head,
 			})
+		collar_rows = 0
+		if args.base_collar_height:
+			if not math.isfinite(args.base_collar_height) or args.base_collar_height < 0:
+				parser.error("--base-collar-height must be >= 0")
+			cap_segments = int(profile.get("cap_radial_segments", 0)) if geometry_report.get("outlet_shape") == "flat_cap" else 0
+			row_spacing = float(profile["height_m"]) / (args.rows - 1 - cap_segments)
+			collar_rows = int(round(args.base_collar_height / row_spacing))
+			if args.arms and collar_rows >= int(arms_report["slot_row"]) - 1:
+				parser.error("--base-collar-height reaches the arm slots")
+			if collar_rows >= args.rows // 2:
+				parser.error("--base-collar-height covers too much of the tube")
+			geometry_report["base_vertex_indices"] = list(range(args.columns * (collar_rows + 1)))
+			geometry_report["base_collar"] = {"requested_height_m": args.base_collar_height,
+				"rows": collar_rows, "height_m": collar_rows * row_spacing,
+				"note": "torso rings up to this height above the inlet are fixed (rigid sleeve/band)"}
 		if reference:
 			elevation = 0.45 if args.floor else 0.0
 			vertices = [(x, y + elevation, z) for x, y, z in vertices]
@@ -412,7 +437,7 @@ def main():
 	# DBC selection is relative to the mesh bounding box; select only the base ring.
 	sim.set_DBC_with_range(Vector3d(-0.1, -0.1, -0.1), Vector3d(1.1, 1.1, 1.1),
 				Vector3d(0, 0, 0), Vector3d(0, 0, 0), Vector3d(0, 1, 0), 0,
-				Vector4i(0, 0, args.columns, -1))
+				Vector4i(0, 0, args.columns * (1 + (collar_rows if profile else 0)), -1))
 	floor_mesh = output / "floor.obj"
 	floor_height = 0.0 if reference else -0.001
 	if args.floor:
@@ -472,12 +497,18 @@ def main():
 	if not reference and bend_degrees is None:
 		bend_degrees = 1.0
 	if bend_degrees is not None:
-		initial_vertices = bend_vertices(vertices, geometry_report["height_m"],
-			elevation if reference else 0, bend_degrees, bend_azimuth,
+		# With a base collar the bend starts at its top (the collar stays vertical and fixed).
+		collar_h = geometry_report.get("base_collar", {}).get("height_m", 0.0) if profile else 0.0
+		bend_base = (elevation if reference else 0) + collar_h
+		bend_height = geometry_report["height_m"] - collar_h
+		initial_vertices = bend_vertices(vertices, bend_height, bend_base, bend_degrees, bend_azimuth,
 			0.5*float(profile["diameter_m"]) if reference else 0.0)
+		if collar_h:
+			fixed_count = args.columns * (collar_rows + 1)
+			initial_vertices[:fixed_count] = vertices[:fixed_count]
 		if args.arms and bend_degrees:
-			initial_vertices = carry_arms_rigidly(vertices, initial_vertices, arms_report, geometry_report["height_m"],
-				elevation if reference else 0, bend_degrees, bend_azimuth, 0.5*float(profile["diameter_m"]))
+			initial_vertices = carry_arms_rigidly(vertices, initial_vertices, arms_report, bend_height,
+				bend_base, bend_degrees, bend_azimuth, 0.5*float(profile["diameter_m"]))
 	else:
 		initial_vertices = [(x + amplitude * profile["diameter_m"] * math.sin(
 			math.pi * (y - elevation) / (2 * profile["height_m"])), y, z)

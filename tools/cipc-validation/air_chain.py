@@ -46,6 +46,22 @@ class ChainParams:
 	p_fan_max: float = 800.0       # fan shutoff gauge pressure (Pa)
 	Q_fan_max: float = 1.5         # fan free flow (m^3/s, ambient density)
 	fan_curve: list = field(default_factory=list)  # optional [[p_gauge, Q], ...]
+	# Blower speed ramp (a speed control turned up over time, e.g. the potentiometer of
+	# Cros et al. 2012): relative speed n goes from fan_speed_start at t = 0 to 1 at
+	# t = fan_ramp_s ('linear' or C1 'smooth' = smoothstep), then holds. Fan
+	# affinity laws: the curve scales as Q -> n Q and p -> n^2 p (shutoff n^2 p_fan_max,
+	# free flow n Q_fan_max). fan_ramp_s = 0: full speed from the start (default).
+	fan_ramp_s: float = 0.0
+	fan_speed_start: float = 1.0
+	fan_ramp_shape: str = 'smooth'
+	# Blower flow fluctuation (turbulence, motor ripple): relative speed
+	# n(t) = n_ramp(t) (1 + xi(t)), xi a seeded, smooth random signal with rms
+	# fan_noise_rms and a Lorentzian (Ornstein-Uhlenbeck-like) spectrum of
+	# correlation time fan_noise_time_s, built from fixed random-phase sinusoids
+	# so it is a pure function of time (retried steps see the same blower).
+	fan_noise_rms: float = 0.0
+	fan_noise_time_s: float = 0.5
+	fan_noise_seed: int = 1
 	# Porous fabric: face velocity (m/s) through the wall at the reference
 	# pressure drop (ASTM D737 uses 125 Pa); 0 = airtight (coated) fabric.
 	wall_permeability_m_s: float = 0.0
@@ -85,7 +101,7 @@ class ChainParams:
 	def from_dict(cls, values):
 		params = cls()
 		for key, value in (values or {}).items():
-			if key in ('bands', 'cap_rows', 'comment', 'implicit_pressure', 'outside_air', 'momentum_flux', 'gas_hessian', 'arm_bands', 'gas_coupling', 'gas_network_predictor', 'gas_trapped_threshold', 'gas_throat_predictor', 'gas_volume', 'wall_suction', 'step_control', 'suction_cap_pa'):
+			if key in ('bands', 'cap_rows', 'comment', 'implicit_pressure', 'outside_air', 'momentum_flux', 'gas_hessian', 'arm_bands', 'gas_coupling', 'gas_network_predictor', 'gas_trapped_threshold', 'gas_throat_predictor', 'gas_volume', 'wall_suction', 'step_control', 'suction_cap_pa', 'wall_flow_loads', 'preflow_s'):
 				continue
 			if not hasattr(params, key):
 				raise ValueError(f'Unknown air-chain setting: {key}')
@@ -112,6 +128,12 @@ class ChainParams:
 			raise ValueError('outlet_contraction must be "weisbach" or "fixed"')
 		if self.integrator not in ('explicit', 'implicit') or int(self.implicit_substeps) < 1:
 			raise ValueError('integrator must be explicit or implicit, with implicit_substeps >= 1')
+		if not (math.isfinite(self.fan_ramp_s) and self.fan_ramp_s >= 0) or not 0 <= self.fan_speed_start <= 1:
+			raise ValueError('fan_ramp_s must be >= 0 and fan_speed_start in [0, 1]')
+		if not (math.isfinite(self.fan_noise_rms) and 0 <= self.fan_noise_rms < 0.5) or not self.fan_noise_time_s > 0:
+			raise ValueError('fan_noise_rms must be in [0, 0.5) and fan_noise_time_s > 0')
+		if self.fan_ramp_shape not in ('linear', 'smooth'):
+			raise ValueError("fan_ramp_shape is 'linear' or 'smooth'")
 		if self.fan_curve:
 			curve = [tuple(map(float, point)) for point in self.fan_curve]
 			if len(curve) < 2 or curve[0][0] != 0 or curve[-1][1] != 0:
@@ -122,8 +144,50 @@ class ChainParams:
 			self.fan_curve = curve
 
 
-def fan_mass_flow(params, p_gauge):
-	"""Same check-valved fan law as AirChamber::fanMassFlow."""
+_FAN_NOISE_CACHE = {}
+
+
+def fan_noise(params, t):
+	"""Blower fluctuation xi(t): 64 random-phase sinusoids, log-spaced frequencies
+	from 0.02/tau to 20/tau Hz, amplitudes from a Lorentzian spectrum
+	S(f) ~ 1/(1+(2 pi f tau)^2), scaled to rms fan_noise_rms. Deterministic in t."""
+	if params.fan_noise_rms <= 0:
+		return 0.0
+	key = (params.fan_noise_rms, params.fan_noise_time_s, params.fan_noise_seed)
+	if key not in _FAN_NOISE_CACHE:
+		tau = params.fan_noise_time_s
+		rng = np.random.default_rng(params.fan_noise_seed)
+		edges = np.geomspace(0.02/tau, 20/tau, 65)
+		f = np.sqrt(edges[1:]*edges[:-1])
+		power = (edges[1:]-edges[:-1])/(1+(2*math.pi*f*tau)**2)
+		amp = np.sqrt(2*power)
+		amp *= params.fan_noise_rms/math.sqrt(0.5*(amp**2).sum())
+		_FAN_NOISE_CACHE[key] = (2*math.pi*f, amp, rng.uniform(0, 2*math.pi, len(f)))
+	w, amp, phase = _FAN_NOISE_CACHE[key]
+	return float((amp*np.sin(w*t+phase)).sum())
+
+
+def fan_speed(params, t):
+	"""Relative blower speed at time t (s): ramp (1 without one) times (1 + fluctuation)."""
+	if params.fan_ramp_s <= 0 or t >= params.fan_ramp_s:
+		n = 1.0
+	else:
+		s = max(t, 0.0)/params.fan_ramp_s
+		if params.fan_ramp_shape == 'smooth':
+			s = s*s*(3-2*s)
+		n = params.fan_speed_start+(1-params.fan_speed_start)*s
+	if params.fan_noise_rms > 0:
+		n *= max(1+fan_noise(params, t), 0.0)
+	return n
+
+
+def fan_mass_flow(params, p_gauge, speed=1.0):
+	"""Same check-valved fan law as AirChamber::fanMassFlow, at relative speed
+	`speed` (affinity laws: Q -> n Q at p -> n^2 p)."""
+	if speed != 1.0:
+		if speed <= 0:
+			return 0.0
+		return speed*fan_mass_flow(params, p_gauge/(speed*speed))
 	if params.fan_curve:
 		curve = params.fan_curve
 		if p_gauge <= 0:
@@ -154,8 +218,12 @@ def _smooth_sqrt(value, eps):
 	return value/math.sqrt(abs(value)+eps)
 
 
-def fan_mass_flow_smooth(params, p_gauge):
+def fan_mass_flow_smooth(params, p_gauge, speed=1.0):
 	"""fan_mass_flow with a finite slope at shutoff (for the Newton solve)."""
+	if speed != 1.0:
+		if speed <= 0:
+			return 0.0
+		return speed*fan_mass_flow_smooth(params, p_gauge/(speed*speed))
 	if params.fan_curve:
 		return fan_mass_flow(params, p_gauge)
 	if p_gauge <= 0:
@@ -534,7 +602,8 @@ def spread_band_forces(forces, edges, geometry, band_sections, spread_diameters)
 
 
 def momentum_band_forces(params, geometry, rest_throats, outlet_section, flows, band_density, fan_flow, outlet_flow, max_jet_speed,
-		axis_rates=None, spread_diameters=0.0, band_sections=None, centrifugal=True, face_speed='section', outlet_speed_cap=None):
+		axis_rates=None, spread_diameters=0.0, band_sections=None, centrifugal=True, face_speed='section', outlet_speed_cap=None,
+		centrifugal_scale=1.0):
 	"""Force of the moving air on each band's walls from its curved path (N, per band).
 
 	The 1D chain already carries the momentum balance along the flow path
@@ -657,6 +726,10 @@ def momentum_band_forces(params, geometry, rest_throats, outlet_section, flows, 
 		forces = np.zeros_like(forces)
 	elif spread_diameters > 0:
 		forces = spread_band_forces(forces, edges, geometry, band_sections, spread_diameters)
+	if centrifugal_scale != 1.0:
+		# Diagnostic only (sensitivity of the instability threshold to the turning
+		# load; not a physical setting).
+		forces = centrifugal_scale*forces
 	info_parts = {'max_centrifugal_band_force_n': float(np.linalg.norm(forces, axis=1).max()) if count else 0.0,
 		'max_coriolis_band_force_n': float(np.linalg.norm(coriolis, axis=1).max()) if count else 0.0}
 	forces = forces+coriolis
@@ -697,6 +770,11 @@ class AirChain:
 		# work the air's momentum loads do on the fabric to the flow (energy
 		# feedback); 0 without it.
 		self.fan_extra_pa = 0.0
+		# Air time advanced so far (s) and the blower's relative speed for the step
+		# being solved (fan_ramp_s): set at the end of the interval (the implicit
+		# step's state), identically in predict_response and the step it predicts.
+		self.time = 0.0
+		self.fan_speed = fan_speed(params, 0.0)
 		self.m0 = float(self.m.sum())
 		# Topology: interior throats as (upstream, downstream) band pairs and the
 		# bands that discharge to atmosphere. A plain tube is the chain
@@ -768,7 +846,7 @@ class AirChain:
 		P, last = self.P, len(self.m)-1
 		def boundary(mass):
 			p = self.gauge(mass, V)
-			inflow = fan_mass_flow(P, p) if k == 0 else 0.0
+			inflow = fan_mass_flow(P, p, self.fan_speed) if k == 0 else 0.0
 			outflow = outlet_mass_flow(P, p, mass/V, outlet_area) if k == last else 0.0
 			return inflow, outflow
 		def residual(mass):
@@ -831,7 +909,7 @@ class AirChain:
 		m_old, Q_old = self.m.copy(), self.Q.copy()
 		RT = P.R*P.T
 		scale_m = np.maximum(m_old, 1e-12)
-		scale_Q = max(1e-6, float(np.abs(Q_old).max()) if n > 1 else 1e-6, fan_mass_flow(P, 0.0))
+		scale_Q = max(1e-6, float(np.abs(Q_old).max()) if n > 1 else 1e-6, fan_mass_flow(P, 0.0, self.fan_speed))
 		eu, ev, outs = self.eu, self.ev, self.outlet_bands
 		def outflows(m, p):
 			return np.array([outlet_mass_flow_smooth(P, p[b], m[b]/V[b], a) for b, a in zip(outs, outlet_areas)])
@@ -842,7 +920,7 @@ class AirChain:
 			m, Q = z[:n], z[n:]
 			p = m*RT/V-P.p_atm
 			flow = np.zeros(n)
-			flow[0] += fan_mass_flow_smooth(P, p[0]+self.fan_extra_pa)
+			flow[0] += fan_mass_flow_smooth(P, p[0]+self.fan_extra_pa, self.fan_speed)
 			np.subtract.at(flow, outs, outflows(m, p))
 			flow -= leaks(m, p)
 			if len(Q):
@@ -918,7 +996,7 @@ class AirChain:
 			raise RuntimeError('Implicit air step did not converge; reduce dt or use implicit_substeps')
 		m, Q = z[:n], z[n:]
 		p = m*RT/V-P.p_atm
-		inflow = fan_mass_flow_smooth(P, p[0]+self.fan_extra_pa)
+		inflow = fan_mass_flow_smooth(P, p[0]+self.fan_extra_pa, self.fan_speed)
 		# Book the outlets so the boundary transfer equals the accepted total mass
 		# change; split between outlets in proportion to their flow laws.
 		outflow = inflow-(m.sum()-m_old.sum())/h
@@ -998,14 +1076,14 @@ class AirChain:
 		P, n = self.P, len(m_old)
 		RT = P.R*P.T
 		scale_m = np.maximum(m_old, 1e-12)
-		scale_Q = max(1e-6, float(np.abs(Q_old).max()) if n > 1 else 1e-6, fan_mass_flow(P, 0.0))
+		scale_Q = max(1e-6, float(np.abs(Q_old).max()) if n > 1 else 1e-6, fan_mass_flow(P, 0.0, self.fan_speed))
 		eu, ev, outs = self.eu, self.ev, self.outlet_bands
 		leak_c = getattr(self, 'wall_leak_coefficients', None)
 		def residual(z, V):
 			m, Q = z[:n], z[n:]
 			p = m*RT/V-P.p_atm
 			flow = np.zeros(n)
-			flow[0] += fan_mass_flow_smooth(P, p[0]+self.fan_extra_pa)
+			flow[0] += fan_mass_flow_smooth(P, p[0]+self.fan_extra_pa, self.fan_speed)
 			np.subtract.at(flow, outs, np.array([outlet_mass_flow_smooth(P, p[b], m[b]/V[b], a) for b, a in zip(outs, outlet_areas)]))
 			if leak_c is not None:
 				flow -= wall_leak_mass_flow(P, p, m/V, leak_c)
@@ -1028,6 +1106,7 @@ class AirChain:
 		instead of behaving as a sealed volume. The chain state is not changed.
 		With dV (predicted end-of-step volume change), the step is solved and
 		linearized at volumes + dV instead (p0 is then the pressure there)."""
+		self.fan_speed = fan_speed(self.P, self.time+h)
 		P, n = self.P, len(self.m)
 		RT = P.R*P.T
 		if dV is not None:
@@ -1063,7 +1142,7 @@ class AirChain:
 				groups.append([c])
 				used.append(set(rows_of[c].tolist()))
 		r0 = residual(z, V)
-		scale_Q = max(1e-6, float(np.abs(Q_old).max()) if n > 1 else 1e-6, fan_mass_flow(P, 0.0))
+		scale_Q = max(1e-6, float(np.abs(Q_old).max()) if n > 1 else 1e-6, fan_mass_flow(P, 0.0, self.fan_speed))
 		mean_m = float(np.maximum(m_old, 1e-12).mean())
 		J = np.zeros((size, size))
 		RV = np.zeros((size, n))
@@ -1095,6 +1174,15 @@ class AirChain:
 		return p0, S
 
 	def step(self, geometry, dt, previous_volumes=None, use_pending=False):
+		"""Advance the air by dt (see _step); the blower runs at its ramp speed for
+		the end of the interval and the air time advances by dt."""
+		self.fan_speed = fan_speed(self.P, self.time+dt)
+		record = self._step(geometry, dt, previous_volumes, use_pending)
+		self.time += dt
+		record['fan_speed'] = float(self.fan_speed)
+		return record
+
+	def _step(self, geometry, dt, previous_volumes=None, use_pending=False):
 		"""Advance the air by dt; returns a record.
 
 		use_pending (network coupling): advance with the flow coefficients

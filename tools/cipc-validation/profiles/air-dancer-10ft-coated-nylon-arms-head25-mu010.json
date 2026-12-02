@@ -1,0 +1,31 @@
+{
+  "name": "air-dancer-10ft-coated-nylon-v1-arms-head25-mu010",
+  "reference_family": "coated-nylon-v1",
+  "constitutive_model": "isotropic-strain-limited",
+  "height_m": 3.048,
+  "diameter_m": 0.3048,
+  "outlet_shape": "flat_cap",
+  "outlet_area_ratio": 0.25,
+  "taper_height_m": 0.0,
+  "cap_radial_segments": 3,
+  "initial_bend_degrees": 1.0,
+  "contact_activation_m": 0.001,
+  "material": {
+    "surface_density_kg_m2": 0.052,
+    "reference_thickness_m": 6e-05,
+    "membrane_stiffness_n_m": 26.1078,
+    "poisson": 0.243,
+    "bending_rigidity_n_m": 1e-06,
+    "contact_thickness_m": 6e-05,
+    "contact_friction_coefficient": 0.1
+  },
+  "strain_limiting": {
+    "limit": 1.02,
+    "activation": 1.0,
+    "surface_stiffness_n_m": 0.318
+  },
+  "provenance": {
+    "note": "copy of the VM head85 profile for container A/B",
+    "outlet": "Head vent 25 % of the torso section (flat annular cap), the proportion described in US 6,186,857 (head outlet ~25 % of torso, arms carrying most of the flow, total outlets ~88 %). Sensitivity variant; the product's own head opening is estimated at ~60 % (head60)."
+  }
+}

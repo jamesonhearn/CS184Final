@@ -913,3 +913,90 @@ most. Midpoint 22.5 % -> opening radius 0.775 of the tube radius, area
     ~82 % of the torso section (Gazit patent: slightly smaller than the
     torso). Before: head85 + open arms ~116 %.
   * Ring stiffness/mass not modelled (the ring is fabric like the rest).
+
+## Rigid base collar (2026-12-01)
+
+Commercial dancers are sleeved over the blower outlet in various ways, often
+over a short rigid band. The model's base was a single fixed ring (the inlet),
+which acts as a hinge: in the k20000 runs the re-inflated column tilted
+16-28 deg about a hinge just above that ring. tube.py --base-collar-height H
+(m) fixes every torso ring up to H above the inlet (a rigid 3-6 in band,
+0.076-0.152 m), rounded to whole mesh rows (5.08 cm at 20 columns: 3 in -> 2
+rows = 4 in, 6 in -> 3 rows); the initial bend starts at the collar top, so the
+collar stays vertical; the fixed vertices are checked like the inlet ring
+(geometry.base_vertex_indices, metadata geometry.base_collar). Default 0 (the
+inlet ring only, as before).
+
+## Blower speed ramp (2026-12-01)
+
+Cros et al. (2012) raise the blower speed quasi-statically and report the onset
+speed; the coupled runs started impulsively (air at rest, blower at full
+setting: 2370 Pa at the base of the 2.9 cm tube in the first step, against a
+1070 Pa operating point). ChainParams fan_ramp_s, fan_speed_start and
+fan_ramp_shape ('smooth' = smoothstep, or 'linear') give the blower a relative
+speed n(t) from fan_speed_start to 1 over fan_ramp_s, then held. The fan curve
+follows the affinity laws, Q(p; n) = n Q(p/n^2) (shutoff n^2 p_fan_max, free
+flow n Q_fan_max), for the quadratic law and for a tabulated fan_curve. The
+speed is evaluated at the end of each air interval (the implicit state), the
+same in predict_response and in the step it predicts; AirChain.time is part of
+the chain state, so step-control retries restore it. Records carry fan_speed.
+Default fan_ramp_s = 0: full speed from the start (unchanged behaviour).
+
+## Air pre-flow and wall flow loads (2026-12-01, experimental)
+
+preflow_s (config, s): before the first coupled step the air runs through the
+held initial figure at the blower's t = 0 speed (fan ramp start) until steady;
+the mass ledger and air time restart at 0. Removes the start-up surge (Cros
+2.9 cm tube: first-step base gauge 576 Pa, steady, against 865-2370 Pa).
+
+wall_flow_loads (config: true or {static_pressure, wall_shear}; default off).
+The band pressure is a plenum (total) pressure: the open outlet discharges the
+last band as from rest, so that band sits at ~1/2 rho U^2 (Cros tube at 24 m/s:
+372 Pa against 349 Pa dynamic pressure) where a pipe's wall static pressure is
+ambient, and no wall shear reaches the fabric. In pipe theory the friction
+shear builds the wall tension T = pA that cancels the internal pressure's
+p A w'' on a bent wall (leaving M U^2 w'').
+- wall_shear: Darcy traction (f/4) q perimeter length along each band's flow
+  direction (explicit, spread by area). Cros 2.9 cm, 1 s ramp: onset 29.2 m/s
+  against 27.2 m/s without it.
+- static_pressure: wall pressure p - q in the native step (q = 1/2 rho U^2 at the
+  band's rest section, capped at max(p, 0); handed over with the network
+  response; the narrowing's extra suction stays the wall-suction model's). As a
+  lagged body force it drove a kPa oscillation of the film's breathing mode at
+  the Cros scale (1 ms period vs 4 ms step); implicit it runs, but the upper Cros
+  tube (wall pressure ~10-20 Pa) crumpled at 12 columns. Not validated.
+
+momentum_flux.centrifugal_scale (diagnostic, default 1): multiplies the turning
+(centrifugal) band loads, outlet thrust included, before the Coriolis term is
+added. For threshold sensitivity studies only (Cros isolation set 2).
+
+Held-speed Cros checks (2.9 cm, 12 col, preflow; oscillation growth rate from the
+tip's peak offsets): baseline 4.9 /s at 14 m/s, 6.9 /s at 18 m/s; wall_shear 2.5,
+5.4 and 9.2 /s at 14, 18, 22 m/s (zero crossing ~10.6 m/s by extrapolation, against
+~4.7 m/s baseline and 32.8 m/s measured; near the rigid-pipe theory the paper
+quotes, about 1/3). static_pressure + wall_shear at 14 m/s: collapsed at 0.5 s
+(wall pressure near the top ~6 Pa). neo-Hookean membrane instead of the tension
+field: 4.2 and 7.7 /s (little change).
+
+## Film membrane for the Cros profiles (2026-12-01)
+
+tube.py: the default membrane is now Neo-Hookean for reference_family
+cros-film-v1 (polymer film), tension field for woven fabric (unchanged). Set 5
+(2.9 cm, 18 m/s, 10 deg start): tension field creased at mid-height in 0.18-0.20 s
+also with 16 columns or 10x film bending stiffness; Neo-Hookean swung as a smooth
+beam (tip to -0.47 m) before creasing at 0.48 s; Neo-Hookean + wall shear at 14 m/s
+oscillated with growing amplitude and a continuous bent shape (period ~0.8 s, no
+crease in 1 s), the onset behaviour Cros et al. describe. --membrane-model
+overrides either default.
+
+## Blower flow fluctuation (2026-12-02)
+
+ChainParams fan_noise_rms, fan_noise_time_s, fan_noise_seed: the blower's
+relative speed is n(t) = n_ramp(t) (1 + xi(t)), xi a seeded random signal with
+rms fan_noise_rms and a Lorentzian spectrum of correlation time
+fan_noise_time_s (64 random-phase sinusoids, 0.02/tau-20/tau Hz), a pure
+function of time so retried steps see the same blower. By the fan laws the flow
+fluctuates by ~xi and the pressure by ~2 xi. No published fluctuation level for
+these blowers: 3 % and 6 % rms, tau 0.5 s are assumed values for sensitivity
+runs. Motivation: with a steady blower the 10 ft model settles upright and stays
+(F-47); real dancers keep bursting. Default 0 (steady blower).

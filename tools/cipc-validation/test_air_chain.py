@@ -1316,5 +1316,108 @@ class BendLoss(unittest.TestCase):
 			self.assertEqual(bool(K.sum() > 0.5), expect, mode)
 
 
+class FanRamp(unittest.TestCase):
+	def test_affinity_scaling_and_ramp_profile(self):
+		from air_chain import fan_speed, fan_mass_flow_smooth
+		P = ChainParams.from_dict({'p_fan_max': 400.0, 'Q_fan_max': 0.3, 'fan_ramp_s': 2.0, 'fan_speed_start': 0.5})
+		for p in (0.0, 50.0, 90.0):  # shutoff 0.25 x 400 = 100 Pa at half speed
+			self.assertAlmostEqual(fan_mass_flow(P, p, 0.5), 0.5*fan_mass_flow(P, 4*p))
+			self.assertAlmostEqual(fan_mass_flow_smooth(P, p, 0.5), 0.5*fan_mass_flow_smooth(P, 4*p))
+		self.assertEqual(fan_mass_flow(P, 101.0, 0.5), 0.0)
+		self.assertEqual(fan_mass_flow(P, 10.0, 0.0), 0.0)
+		self.assertAlmostEqual(fan_speed(P, 0.0), 0.5)
+		self.assertAlmostEqual(fan_speed(P, 1.0), 0.75)  # smoothstep midpoint
+		self.assertAlmostEqual(fan_speed(P, 2.0), 1.0)
+		self.assertAlmostEqual(fan_speed(P, 9.0), 1.0)
+		self.assertAlmostEqual(fan_speed(ChainParams(), 0.0), 1.0)
+
+	def test_ramped_tube_reaches_the_full_speed_state(self):
+		x, faces = cylinder()
+		layout = TubeLayout(16, 25, faces, bands=6)
+		g = layout.measure(x)
+		full = AirChain(ChainParams(integrator='implicit', p_fan_max=200.0, Q_fan_max=0.5), g)
+		ramp = AirChain(ChainParams(integrator='implicit', p_fan_max=200.0, Q_fan_max=0.5, fan_ramp_s=0.5, fan_speed_start=0.2), g)
+		early = None
+		for k in range(480):
+			a, b = full.step(g, 1/240), ramp.step(g, 1/240)
+			if k == 10:
+				early = (a['gauge_pressures_pa'][0], b['gauge_pressures_pa'][0])
+		self.assertLess(early[1], 0.5*early[0])  # slow start: far below the impulsive start
+		self.assertAlmostEqual(b['fan_speed'], 1.0)
+		self.assertLess(abs(a['gauge_pressures_pa'][0]-b['gauge_pressures_pa'][0]), 1e-3*abs(a['gauge_pressures_pa'][0])+1e-3)
+		self.assertLess(abs(b['mass_balance_error_kg']), 1e-12*b['air_mass_kg'])
+
+
+class WallFlowAndPreflow(unittest.TestCase):
+	def _adapter(self, config, tmp):
+		x, faces = cylinder(columns=8, rows=9, height=1.0)
+		fake = types.ModuleType('JGSL')
+		fake.surface_positions = lambda X: [list(p) for p in X]
+		sys.modules['JGSL'] = fake
+		from air_chain_adapter import AirChainAdapter
+		class Sim:
+			pass
+		sim = Sim()
+		sim.X = x.tolist()
+		sim.bodyForce = [0.0]*(3*len(sim.X))
+		mesh = Path(tmp)/'tube.obj'
+		mesh.write_text(''.join(f'f {a+1} {b+1} {c+1}\n' for a, b, c in faces))
+		return sim, AirChainAdapter(sim, mesh, 8, 9, config=config)
+
+	def test_preflow_starts_from_steady_flow(self):
+		with tempfile.TemporaryDirectory() as tmp:
+			_, cold = self._adapter({'bands': 4, 'p_fan_max': 300.0, 'Q_fan_max': 0.05, 'integrator': 'implicit'}, tmp)
+			_, warm = self._adapter({'bands': 4, 'p_fan_max': 300.0, 'Q_fan_max': 0.05, 'integrator': 'implicit', 'preflow_s': 0.5}, tmp)
+		self.assertEqual(warm.chain.time, 0.0)
+		self.assertEqual(warm.chain.mass_in_total, 0.0)
+		self.assertTrue(np.all(cold.chain.Q == 0))
+		q = warm.chain.Q
+		self.assertTrue(np.all(q > 0))
+		self.assertLess(np.ptp(q)/q.mean(), 1e-3)  # steady: the same flow through every ring
+
+	def test_wall_shear_traction_is_the_darcy_drop(self):
+		config = {'bands': 4, 'p_fan_max': 300.0, 'Q_fan_max': 0.05, 'integrator': 'implicit',
+			'preflow_s': 0.5, 'wall_flow_loads': {'static_pressure': False, 'wall_shear': True}}
+		with tempfile.TemporaryDirectory() as tmp:
+			sim, adapter = self._adapter(config, tmp)
+			seen = {}
+			def mechanics(dt):
+				seen['loads'] = np.array(sim.bodyForce, dtype=float).reshape(-1, 3)
+				seen['x'] = np.array(sim.X, dtype=float)
+			adapter.advance(1/240, mechanics)
+			adapter.advance(1/240, mechanics)
+		record = adapter.records[-1]
+		applied = seen['loads']-adapter.layout.pressure_loads(seen['x'], record['gauge_pressures_pa'])
+		g = adapter.layout.measure(seen['x'])
+		section = adapter.chain.rest_sections
+		q = np.array(record['wall_flow']['dynamic_pressure_pa'])
+		expected = (adapter.params.friction_factor/4*q*2*np.sqrt(math.pi*np.asarray(g['volumes'])/np.asarray(g['band_lengths']))*np.asarray(g['band_lengths'])).sum()
+		axis = np.asarray(g['band_axes'])[0]
+		self.assertGreater(expected, 0)
+		self.assertAlmostEqual(float(applied.sum(axis=0)@axis), expected, delta=1e-6*expected)
+		self.assertLess(np.linalg.norm(applied.sum(axis=0)-expected*axis), 1e-6*expected)
+
+	def test_static_pressure_needs_network_coupling(self):
+		with tempfile.TemporaryDirectory() as tmp:
+			with self.assertRaises(ValueError):
+				self._adapter({'bands': 4, 'wall_flow_loads': True}, tmp)
+
+
+class FanNoise(unittest.TestCase):
+	def test_fluctuation_statistics_and_determinism(self):
+		from air_chain import fan_speed
+		P = ChainParams.from_dict({'fan_noise_rms': 0.03, 'fan_noise_time_s': 0.5, 'fan_noise_seed': 3})
+		t = np.arange(0, 400, 0.01)
+		n = np.array([fan_speed(P, x) for x in t])
+		self.assertAlmostEqual(n.mean(), 1.0, delta=0.005)
+		self.assertAlmostEqual(n.std(), 0.03, delta=0.006)
+		x = n-n.mean()
+		lag = int(0.5/0.01)  # Lorentzian -> autocorrelation ~exp(-1) at tau
+		r = float((x[:-lag]*x[lag:]).mean()/(x*x).mean())
+		self.assertGreater(r, 0.2); self.assertLess(r, 0.55)
+		self.assertEqual(fan_speed(P, 1.234), fan_speed(P, 1.234))
+		self.assertEqual(fan_speed(ChainParams(), 5.0), 1.0)
+
+
 if __name__ == '__main__':
 	unittest.main(verbosity=2)

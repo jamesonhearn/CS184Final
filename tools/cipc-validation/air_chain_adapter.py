@@ -125,6 +125,27 @@ class AirChainAdapter:
 		# throat feels the static pressure of the accelerated air there, not the
 		# band pressure. Implicit C-IPC term; needs the same rebuild.
 		self.wall_suction = bool(config.get('wall_suction', True)) and self.implicit
+		# Wall loads of the conveyed flow that the band (plenum) pressures miss
+		# (see wall_flow_loads): 'static_pressure' (walls feel p - 1/2 rho U^2)
+		# and 'wall_shear' (Darcy friction traction along the flow). Off by default.
+		# Air pre-flow (s): before the first coupled step the air runs through the
+		# initial (held) figure at the blower's starting speed until it is steady, as
+		# for a blower started long before t = 0 with the tube held up; avoids the
+		# start-up surge of air at rest meeting a running blower. 0 = air at rest.
+		self.preflow_s = float(config.get('preflow_s', 0.0))
+		if not (math.isfinite(self.preflow_s) and self.preflow_s >= 0):
+			raise ValueError('preflow_s must be >= 0')
+		flow = config.get('wall_flow_loads', False)
+		if isinstance(flow, dict):
+			unknown = set(flow)-{'static_pressure', 'wall_shear', 'comment'}
+			if unknown:
+				raise ValueError('Unknown wall_flow_loads settings: ' + ', '.join(sorted(unknown)))
+			self.wall_static = bool(flow.get('static_pressure', True))
+			self.wall_shear = bool(flow.get('wall_shear', True))
+		else:
+			self.wall_static = self.wall_shear = bool(flow)
+		if self.wall_static and self.gas_coupling != 'network':
+			raise ValueError('wall_flow_loads static_pressure needs gas_coupling "network"')
 		if self.wall_suction and not hasattr(self.jgsl, 'Add_Gas_Suction_Ring'):
 			raise RuntimeError('wall_suction (default on) needs C-IPC rebuilt after the current patch_cipc_gas.py '
 				'(missing Add_Gas_Suction_Ring); rebuild, or set "wall_suction": false')
@@ -155,13 +176,15 @@ class AirChainAdapter:
 		self.records_path = None
 		momentum = config.get('momentum_flux', False)
 		if isinstance(momentum, dict):
-			unknown = set(momentum)-{'max_jet_speed_m_s', 'spread_diameters', 'coriolis', 'centrifugal', 'face_speed', 'energy_feedback', 'comment'}
+			unknown = set(momentum)-{'max_jet_speed_m_s', 'spread_diameters', 'coriolis', 'centrifugal', 'centrifugal_scale', 'face_speed', 'energy_feedback', 'comment'}
 			if unknown:
 				raise ValueError('Unknown momentum_flux settings: ' + ', '.join(sorted(unknown)))
 			self.momentum = True
 			self.momentum_spread = float(momentum.get('spread_diameters', 0.0))
 			self.momentum_coriolis = bool(momentum.get('coriolis', True))
 			self.momentum_centrifugal = bool(momentum.get('centrifugal', True))
+			# Diagnostic multiplier on the turning (centrifugal) load, default 1.
+			self.momentum_centrifugal_scale = float(momentum.get('centrifugal_scale', 1.0))
 			self.momentum_face_speed = momentum.get('face_speed', 'section')
 			self.momentum_feedback = bool(momentum.get('energy_feedback', True))
 			cap = momentum.get('max_jet_speed_m_s')
@@ -272,6 +295,15 @@ class AirChainAdapter:
 		self._measure_cache = None
 		geometry = self.measure(x)
 		self.chain = AirChain(self.params, geometry)
+		if getattr(self, 'preflow_s', 0.0) > 0:
+			h = 1/240
+			for _ in range(int(math.ceil(self.preflow_s/h))):
+				self.chain.time = -h  # hold the blower at its t = 0 speed
+				self.chain.step(geometry, h)
+			chain = self.chain
+			chain.time = 0.0
+			chain.m0 = float(chain.m.sum())
+			chain.mass_in_total = chain.mass_out_total = 0.0
 		self.previous_volumes = geometry['volumes']
 		self.previous_throats = None
 		self.previous_x = None
@@ -324,6 +356,10 @@ class AirChainAdapter:
 			if self.momentum:
 				momentum_loads, info = self.momentum_loads(x, geometry, record, air_dt)
 				record['momentum'] = info
+			if self.wall_static or self.wall_shear:
+				flow_loads, info = self.wall_flow_loads(x, geometry, record, air_dt)
+				record['wall_flow'] = info
+				momentum_loads = flow_loads if momentum_loads is None else momentum_loads+flow_loads
 			if self.implicit:
 				if momentum_loads is not None:
 					self.apply_loads(momentum_loads)
@@ -476,7 +512,9 @@ class AirChainAdapter:
 		# are not collapsing (there V_gas ~ V), so a flattening band is never made stiff.
 		share = np.where(slope >= 0.9, share, 0.0)
 		C = C-np.diag(share*sealed)
-		self.jgsl.Set_Gas_Network(self.jgsl.StdVectorXd(p0.tolist()), self.jgsl.StdVectorXd(C.ravel().tolist()))
+		wall_q = getattr(self, 'wall_q', None) if self.wall_static else None
+		p_wall = p0-wall_q if wall_q is not None else p0
+		self.jgsl.Set_Gas_Network(self.jgsl.StdVectorXd(p_wall.tolist()), self.jgsl.StdVectorXd(C.ravel().tolist()))
 		if share.any() and hasattr(self.jgsl, 'Set_Gas_Network_Trapped'):
 			self.jgsl.Set_Gas_Network_Trapped(self.jgsl.StdVectorXd((share*mRT).tolist()))
 		self.network_state = (p0, S, V0, share*mRT, raw)
@@ -574,6 +612,69 @@ class AirChainAdapter:
 			for axis in range(3):
 				self.sim.bodyForce[3*vertex+axis] = self.base[3*vertex+axis]+loads[vertex, axis]
 
+	def wall_flow_loads(self, x, geometry, record, dt):
+		"""Wall loads of the flow conveyed through each band (explicit, from the air step just taken).
+
+		The chain's band pressure p_k is a plenum (total) pressure: the outlet law
+		discharges the last band as from rest (an open tube end gives p ~ 1/2 rho U^2
+		there, where the wall static pressure of a pipe is ambient) and the pressure
+		gradient along the chain includes the friction drop. In a pipe the wall
+		feels the static pressure p_k - 1/2 rho U_k^2 (U_k the conveyed speed at the
+		band's mean section) and the friction as an axial shear traction
+		tau_w = (f/4) 1/2 rho U^2. For a free-discharging tube the shear builds the
+		wall tension T = p A that cancels the destabilizing p A w'' of the internal
+		pressure on a bent wall, leaving M U^2 w'' (Paidoussis); without it that
+		pressure term acts as an extra follower load.
+		  static_pressure: the band's wall pressure in the native step is p - q_k
+		    (handed over with the network response), U_k at the band's rest section (the narrowing's extra suction
+		    is the wall-suction model's), q_k = min(1/2 rho_k U_k^2, max(p_k, 0)) so the correction
+		    never reverses the wall load (narrowings are the wall-suction model's).
+		  wall_shear: F_k = (f/4) q_k * perimeter * length along the band's flow
+		    direction, spread over the band by area (net force exact).
+		"""
+		chain = self.chain
+		P = self.params
+		count = self.layout.count
+		vols = np.maximum(np.asarray(geometry['volumes'], dtype=float), P.min_volume_fraction*chain.rest_volumes)
+		lengths = np.maximum(np.asarray(geometry['band_lengths'], dtype=float), 1e-6)
+		section = vols/lengths
+		density = chain.m/chain.gas_volume(geometry['volumes'])
+		pressure = chain.gauge(chain.m, chain.gas_volume(geometry['volumes']))
+		inflow = np.zeros(count)
+		outflow = np.zeros(count)
+		inflow[0] += record['mass_in_kg']/dt if dt > 0 else 0.0
+		for j in range(len(chain.eu)):
+			q = float(chain.Q[j])
+			outflow[chain.eu[j]] += q
+			inflow[chain.ev[j]] += q
+		outs = np.atleast_1d(record.get('outlet_flows_kg_s', [record['mass_out_kg']/dt if dt > 0 else 0.0]))
+		for o, b in enumerate(chain.outlet_bands):
+			outflow[b] += float(outs[o]) if o < len(outs) else 0.0
+		through = 0.5*(inflow+outflow)
+		# Conveyed speed at the band's rest section: the offset between the band's
+		# (total) pressure and the open tube's wall static. The extra suction of a
+		# narrowed section (Bernoulli, relative to the rest section) is the wall
+		# suction model's, applied implicitly in the native step; using the current
+		# section here would add it a second time, explicitly and lagged (a band
+		# that narrows gets a larger inward load next step), which collapsed the
+		# tube in the first steps.
+		speed = np.minimum(np.abs(through)/(density*chain.rest_sections), self.max_jet_speed)
+		q = np.minimum(0.5*density*speed**2, np.maximum(pressure, 0.0))
+		loads = np.zeros((self.layout.vertex_count, 3))
+		# The static correction enters the implicit gas term (register_gas_bands
+		# hands the native step p0 - q): applied as a lagged body force it fed the
+		# film's breathing mode (period ~1 ms against the 4 ms step at the Cros
+		# scale) and the base pressure oscillated by kPa within three steps.
+		self.wall_q = q if self.wall_static else None
+		shear = np.zeros((count, 3))
+		if self.wall_shear:
+			axes = np.asarray(geometry['band_axes'], dtype=float)
+			perimeter = 2*np.sqrt(math.pi*section)
+			shear = (P.friction_factor/4*q*perimeter*lengths*np.sign(through))[:, None]*axes
+			loads += distribute_band_forces(self.layout, x, shear)
+		return loads, {'max_dynamic_pressure_pa': float(q.max()) if count else 0.0,
+			'dynamic_pressure_pa': q.tolist(), 'shear_total_n': float(np.linalg.norm(shear.sum(axis=0)))}
+
 	def momentum_loads(self, x, geometry, record, dt):
 		"""Per-vertex momentum-flux loads from the air step just taken (step-mean boundary flows)."""
 		density = self.chain.m/self.chain.gas_volume(geometry['volumes'])
@@ -589,6 +690,7 @@ class AirChainAdapter:
 			np.asarray(record['outlet_flows_kg_s']) if len(record.get('outlet_flows_kg_s', [])) else record['mass_out_kg']/dt,
 			self.max_jet_speed, axis_rates=rates, spread_diameters=getattr(self, 'momentum_spread', 0.0),
 			band_sections=self.chain.rest_sections, centrifugal=getattr(self, 'momentum_centrifugal', True),
+			centrifugal_scale=getattr(self, 'momentum_centrifugal_scale', 1.0),
 			face_speed=getattr(self, 'momentum_face_speed', 'section'),
 			outlet_speed_cap=math.sqrt(2*self.params.p_fan_max/self.params.rho_atm()))
 		loads = distribute_band_forces(self.layout, x, forces)
