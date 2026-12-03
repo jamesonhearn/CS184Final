@@ -167,6 +167,18 @@ def fan_noise(params, t):
 	return float((amp*np.sin(w*t+phase)).sum())
 
 
+def colored_noise(rms, tau, seed, t):
+	"""Seeded smooth random signal (rms `rms`, Lorentzian spectrum, correlation time `tau`),
+	a pure function of t: the generator behind fan_noise, for other disturbances."""
+	if rms <= 0:
+		return 0.0
+	class _P:
+		pass
+	p = _P()
+	p.fan_noise_rms, p.fan_noise_time_s, p.fan_noise_seed = rms, tau, seed
+	return fan_noise(p, t)
+
+
 def fan_speed(params, t):
 	"""Relative blower speed at time t (s): ramp (1 without one) times (1 + fluctuation)."""
 	if params.fan_ramp_s <= 0 or t >= params.fan_ramp_s:

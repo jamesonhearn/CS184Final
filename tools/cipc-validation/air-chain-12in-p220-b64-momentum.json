@@ -1,0 +1,16 @@
+{
+  "comment": "12 in blower sensitivity case (2100 CFM free air from the owner manual; 220 Pa shutoff assumed, the PURAERO PA-18B 18 in figure, not measured for 12 in) with momentum flux: the force of the moving air on the walls (bend straightening, jets out of throats, outlet thrust). Same as air-chain-12in-p220 otherwise, for a direct comparison.",
+  "bands": 64,
+  "implicit_pressure": true,
+  "integrator": "implicit",
+  "p_fan_max": 220.0,
+  "Q_fan_max": 0.99,
+  "Cd_out": 0.6,
+  "Cd_ring": 0.8,
+  "outside_air": {
+    "internal_added_mass": true,
+    "external_added_mass": true,
+    "drag_coefficient": 1.2
+  },
+  "momentum_flux": true
+}

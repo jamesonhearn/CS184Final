@@ -1,0 +1,35 @@
+{
+ "comment": "Probable LookOurWay 12 in blower (2026-11-28): free-air flow 2100 CFM from the LookOurWay owner's manual (110 V, 1/2 HP, 5.8 A; passes the motor-power check, unlike the product page's 2800 CFM); shutoff midway between the product-page 280 Pa and the 158 Pa affinity estimate (most probable). Quadratic curve between the end points (no published curve). Relaxed step control (250 Pa, dt/4). Exact volumes, wall suction, collapse treatment, section-speed momentum with energy feedback (defaults). + air pre-flow 0.5 s (steady air at t = 0) and Darcy wall-shear traction (wall_flow_loads.wall_shear; 2026-12-01: in the Cros 2.9 cm tube it halved the oscillation growth at 14 m/s). + blower flow fluctuation 3 % rms, 0.5 s correlation (ASSUMED level; no published value). + outlet jet wander 5 deg rms per lateral axis, 0.3 s correlation (ASSUMED; lateral turbulent-jet loads).",
+ "bands": 64,
+ "arm_bands": 10,
+ "implicit_pressure": true,
+ "integrator": "implicit",
+ "p_fan_max": 210.0,
+ "Q_fan_max": 0.9911,
+ "Cd_out": 0.6,
+ "Cd_ring": 0.8,
+ "outside_air": {
+  "internal_added_mass": true,
+  "external_added_mass": true,
+  "drag_coefficient": 1.2
+ },
+ "momentum_flux": {
+  "spread_diameters": 1.0,
+  "jet_wander_deg": 5.0,
+  "jet_wander_time_s": 0.3,
+  "jet_wander_seed": 7
+ },
+ "gas_coupling": "network",
+ "step_control": {
+  "max_mismatch_pa": 250,
+  "max_halvings": 2
+ },
+ "preflow_s": 0.5,
+ "wall_flow_loads": {
+  "static_pressure": false,
+  "wall_shear": true
+ },
+ "fan_noise_rms": 0.03,
+ "fan_noise_time_s": 0.5,
+ "fan_noise_seed": 1
+}

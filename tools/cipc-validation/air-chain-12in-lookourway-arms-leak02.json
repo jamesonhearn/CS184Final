@@ -1,0 +1,22 @@
+{
+  "comment": "Armed 10 ft / 12 in LookOurWay dancer on its 12 in blower: product specs 2800 CFM free air (1.3215 m3/s) and 280 Pa (taken as the shutoff pressure); the owner's manual lists 2100 CFM for the same blower. Fan curve shape (quadratic) assumed. Up to 64 torso bands, 10 per arm; momentum flux on with the turning force spread over one diameter; outside air on; network gas coupling. Not calibrated. Porous-fabric sensitivity: 0.02 m/s at 125 Pa (~3.9 cfm/ft2, ASTM D737); the product's fabric permeability is not known.",
+  "bands": 64,
+  "arm_bands": 10,
+  "implicit_pressure": true,
+  "integrator": "implicit",
+  "p_fan_max": 280.0,
+  "Q_fan_max": 1.3215,
+  "Cd_out": 0.6,
+  "Cd_ring": 0.8,
+  "outside_air": {
+    "internal_added_mass": true,
+    "external_added_mass": true,
+    "drag_coefficient": 1.2
+  },
+  "momentum_flux": {
+    "spread_diameters": 1.0
+  },
+  "gas_coupling": "network",
+  "wall_permeability_m_s": 0.02,
+  "wall_permeability_ref_pa": 125.0
+}

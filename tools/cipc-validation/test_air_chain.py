@@ -1419,5 +1419,36 @@ class FanNoise(unittest.TestCase):
 		self.assertEqual(fan_speed(ChainParams(), 5.0), 1.0)
 
 
+class JetWander(unittest.TestCase):
+	def test_outlet_directions_tilt_by_the_configured_angle(self):
+		x, faces = cylinder(columns=8, rows=9, height=1.0)
+		fake = types.ModuleType('JGSL')
+		fake.surface_positions = lambda X: [list(p) for p in X]
+		sys.modules['JGSL'] = fake
+		from air_chain_adapter import AirChainAdapter
+		class Sim:
+			pass
+		sim = Sim(); sim.X = x.tolist(); sim.bodyForce = [0.0]*(3*len(sim.X))
+		with tempfile.TemporaryDirectory() as tmp:
+			mesh = Path(tmp)/'tube.obj'
+			mesh.write_text(''.join(f'f {a+1} {b+1} {c+1}\n' for a, b, c in faces))
+			adapter = AirChainAdapter(sim, mesh, 8, 9, config={'bands': 4, 'momentum_flux': {'jet_wander_deg': 5.0, 'jet_wander_time_s': 0.3}})
+		g = adapter.layout.measure(np.asarray(sim.X, dtype=float))
+		key = 'outlet_directions' if 'edge_directions' in g else 'flow_directions'
+		d0 = np.asarray(g[key], dtype=float)[-1]
+		angles = []
+		for t in np.arange(0, 60, 0.05):
+			adapter.chain.time = t
+			d = np.asarray(adapter._wander_outlets(g)[key], dtype=float)[-1]
+			angles.append(math.degrees(math.acos(min(1.0, abs(float(d@d0)/np.linalg.norm(d0))))))
+		angles = np.array(angles)
+		# two lateral axes with 5 deg rms each -> rms tilt ~ 5*sqrt(2)
+		self.assertAlmostEqual(math.sqrt((angles**2).mean()), 5*math.sqrt(2), delta=1.5)
+		adapter.chain.time = 1.0
+		a = np.asarray(adapter._wander_outlets(g)[key], dtype=float)[-1]
+		b = np.asarray(adapter._wander_outlets(g)[key], dtype=float)[-1]
+		np.testing.assert_array_equal(a, b)
+
+
 if __name__ == '__main__':
 	unittest.main(verbosity=2)

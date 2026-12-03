@@ -1,0 +1,32 @@
+{
+ "comment": "5.5 ft dancer, 5.5 in blower ESTIMATED by Froude scaling of the 10 ft curve: shutoff 160 Pa, free flow 0.2612 m3/s; quadratic curve, wall shear, pre-flow, 3 % blower noise | base: Probable LookOurWay 12 in blower (2026-11-28): free-air flow 2100 CFM from the LookOurWay owner's manual (110 V, 1/2 HP, 5.8 A; passes the motor-power check, unlike the product page's 2800 CFM); shuto",
+ "bands": 64,
+ "arm_bands": 10,
+ "implicit_pressure": true,
+ "integrator": "implicit",
+ "p_fan_max": 160,
+ "Q_fan_max": 0.2612,
+ "Cd_out": 0.6,
+ "Cd_ring": 0.8,
+ "outside_air": {
+  "internal_added_mass": true,
+  "external_added_mass": true,
+  "drag_coefficient": 1.2
+ },
+ "momentum_flux": {
+  "spread_diameters": 1.0
+ },
+ "gas_coupling": "network",
+ "step_control": {
+  "max_mismatch_pa": 250,
+  "max_halvings": 2
+ },
+ "preflow_s": 0.5,
+ "wall_flow_loads": {
+  "static_pressure": false,
+  "wall_shear": true
+ },
+ "fan_noise_rms": 0.03,
+ "fan_noise_time_s": 0.5,
+ "fan_noise_seed": 1
+}

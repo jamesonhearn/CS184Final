@@ -176,7 +176,7 @@ class AirChainAdapter:
 		self.records_path = None
 		momentum = config.get('momentum_flux', False)
 		if isinstance(momentum, dict):
-			unknown = set(momentum)-{'max_jet_speed_m_s', 'spread_diameters', 'coriolis', 'centrifugal', 'centrifugal_scale', 'face_speed', 'energy_feedback', 'comment'}
+			unknown = set(momentum)-{'max_jet_speed_m_s', 'spread_diameters', 'coriolis', 'centrifugal', 'centrifugal_scale', 'face_speed', 'energy_feedback', 'jet_wander_deg', 'jet_wander_time_s', 'jet_wander_seed', 'comment'}
 			if unknown:
 				raise ValueError('Unknown momentum_flux settings: ' + ', '.join(sorted(unknown)))
 			self.momentum = True
@@ -185,6 +185,14 @@ class AirChainAdapter:
 			self.momentum_centrifugal = bool(momentum.get('centrifugal', True))
 			# Diagnostic multiplier on the turning (centrifugal) load, default 1.
 			self.momentum_centrifugal_scale = float(momentum.get('centrifugal_scale', 1.0))
+			# Outlet jet wander (turbulent jets and flapping outlet lips do not leave
+			# exactly along the outlet axis): each outlet direction is tilted by a
+			# seeded random angle (rms jet_wander_deg per lateral axis, correlation
+			# time jet_wander_time_s), so the jet reaction gets a fluctuating side
+			# component ~ mdot v theta. 0 = jets along the outlet axis (default).
+			self.jet_wander_deg = float(momentum.get('jet_wander_deg', 0.0))
+			self.jet_wander_time = float(momentum.get('jet_wander_time_s', 0.3))
+			self.jet_wander_seed = int(momentum.get('jet_wander_seed', 7))
 			self.momentum_face_speed = momentum.get('face_speed', 'section')
 			self.momentum_feedback = bool(momentum.get('energy_feedback', True))
 			cap = momentum.get('max_jet_speed_m_s')
@@ -675,6 +683,30 @@ class AirChainAdapter:
 		return loads, {'max_dynamic_pressure_pa': float(q.max()) if count else 0.0,
 			'dynamic_pressure_pa': q.tolist(), 'shear_total_n': float(np.linalg.norm(shear.sum(axis=0)))}
 
+	def _wander_outlets(self, geometry):
+		"""Copy of geometry with each outlet direction tilted by the jet-wander angles at the chain's time."""
+		from air_chain import colored_noise
+		g = dict(geometry)
+		key = 'outlet_directions' if 'edge_directions' in geometry else 'flow_directions'
+		dirs = np.array(geometry[key], dtype=float, copy=True)
+		rows = range(len(dirs)) if key == 'outlet_directions' else [len(dirs)-1]
+		rms = math.radians(self.jet_wander_deg)
+		t = self.chain.time
+		for n, r in enumerate(rows):
+			d = dirs[r]/max(np.linalg.norm(dirs[r]), 1e-12)
+			e1 = np.cross(d, [0.0, 0.0, 1.0])
+			if np.linalg.norm(e1) < 1e-6:
+				e1 = np.cross(d, [1.0, 0.0, 0.0])
+			e1 /= np.linalg.norm(e1)
+			e2 = np.cross(d, e1)
+			a1 = colored_noise(rms, self.jet_wander_time, self.jet_wander_seed+17*n, t)
+			a2 = colored_noise(rms, self.jet_wander_time, self.jet_wander_seed+17*n+1, t)
+			v = d+a1*e1+a2*e2
+			dirs[r] = v/np.linalg.norm(v)
+		g[key] = dirs if key == 'flow_directions' else [dirs[i] for i in range(len(dirs))]
+		self.last_jet_wander_t = t
+		return g
+
 	def momentum_loads(self, x, geometry, record, dt):
 		"""Per-vertex momentum-flux loads from the air step just taken (step-mean boundary flows)."""
 		density = self.chain.m/self.chain.gas_volume(geometry['volumes'])
@@ -685,6 +717,8 @@ class AirChainAdapter:
 		self.previous_axes = axes
 		if not getattr(self, 'momentum_coriolis', True):
 			rates = None
+		if getattr(self, 'jet_wander_deg', 0.0) > 0:
+			geometry = self._wander_outlets(geometry)
 		forces, info = momentum_band_forces(self.params, geometry, self.chain.rest_throats,
 			self.chain.rest_sections[self.chain.outlet_bands], self.chain.Q, density, record['mass_in_kg']/dt,
 			np.asarray(record['outlet_flows_kg_s']) if len(record.get('outlet_flows_kg_s', [])) else record['mass_out_kg']/dt,

@@ -1000,3 +1000,16 @@ fluctuates by ~xi and the pressure by ~2 xi. No published fluctuation level for
 these blowers: 3 % and 6 % rms, tau 0.5 s are assumed values for sensitivity
 runs. Motivation: with a steady blower the 10 ft model settles upright and stays
 (F-47); real dancers keep bursting. Default 0 (steady blower).
+
+## Outlet jet wander (2026-12-02)
+
+momentum_flux.jet_wander_deg / jet_wander_time_s / jet_wander_seed: each outlet
+jet leaves at a small, seeded random angle to the outlet axis (rms per lateral
+axis, correlation time; same generator as fan_noise, a pure function of air
+time). The jet reaction then has a fluctuating side component ~ mdot v theta:
+at 210 Pa the head jet carries ~6 N of thrust, so 2-5 deg gives ~0.2-0.5 N at
+the head. Motivation: blower fluctuation (fan_noise) only modulates pressure,
+which is axisymmetric and cannot push an upright figure sideways; turbulent
+jets, flapping outlet lips and separated flow give lateral loads the 1D model
+lacks. No measured wander angle for these outlets: values are assumptions for
+sensitivity runs. Default 0.

@@ -1,0 +1,41 @@
+run,frames,exit_speed_m_s,onset_s,collapse_s,max_tip_offset_mm,growth_per_s,growth_method,records,stopped_after_collapse
+c029-hold12-film,30,12.0,,,0.7,,,240,False
+c029-hold12-film-bend10,30,12.0,,,79.2,0.33,2 peaks,240,False
+c029-hold14-base-bend10,6,14.0,0.083,0.225,81.8,-0.25,log fit (no 2 peaks),57,True
+c029-hold14-cf025,30,14.0,,,0.4,,,240,False
+c029-hold14-cf050,30,14.0,,,0.4,,,240,False
+c029-hold14-col16,30,13.9,,,18.9,4.49,2 peaks,240,False
+c029-hold14-collar2cm,30,14.0,,,11.8,4.37,2 peaks,240,False
+c029-hold14-collar4cm,30,14.0,,,8.8,4.02,2 peaks,240,False
+c029-hold14-film,30,14.0,,,3.2,2.62,2 peaks,240,False
+c029-hold14-film-col16,30,13.9,,,3.5,2.71,2 peaks,240,False
+c029-hold14-nhshear-bend10,30,14.0,0.967,,277.4,1.6,2 peaks,240,False
+c029-hold14-nocor,26,14.0,0.775,0.883,105.4,8.39,log fit (no 2 peaks),215,True
+c029-hold14-shear-bend10,8,14.0,0.117,0.275,79.2,-3.35,log fit (no 2 peaks),69,True
+c029-hold18-base-bend10,5,17.9,0.087,0.196,79.2,-2.96,log fit (no 2 peaks),50,True
+c029-hold18-base-bend5,7,18.0,0.146,0.233,51.0,-5.65,log fit (no 2 peaks),59,True
+c029-hold18-bendx10-bend10,5,17.9,0.087,0.192,79.2,-2.89,log fit (no 2 peaks),49,True
+c029-hold18-cf025,30,18.0,,,0.4,,,240,False
+c029-hold18-cf050,30,18.0,,,0.8,,,240,False
+c029-hold18-cf050-bend10,9,18.0,0.158,0.329,79.2,-4.91,log fit (no 2 peaks),83,True
+c029-hold18-col16,25,17.9,0.767,0.862,69.8,7.6,2 peaks,210,True
+c029-hold18-col16-bend10,5,17.9,0.083,0.179,80.6,-3.11,log fit (no 2 peaks),46,True
+c029-hold18-collar2cm,26,18.0,0.8,0.887,46.4,7.07,2 peaks,216,True
+c029-hold18-collar4cm,27,18.0,0.804,0.908,85.1,7.69,2 peaks,221,True
+c029-hold18-film,30,18.0,,,27.2,5.59,2 peaks,240,False
+c029-hold18-hyst005,30,18.0,,,1.2,-0.03,log fit (no 2 peaks),240,False
+c029-hold18-hyst005-bend10,6,17.9,0.092,0.2,79.2,-7.77,log fit (no 2 peaks),51,True
+c029-hold18-hyst018,30,18.0,,,0.8,,,240,False
+c029-hold18-hyst018-bend10,6,17.9,0.108,0.206,79.2,-8.3,log fit (no 2 peaks),53,True
+c029-hold18-nh-bend10,14,17.8,0.221,0.483,467.6,5.17,log fit (no 2 peaks),121,True
+c029-hold18-nh-bend5,15,17.9,0.392,0.503,311.5,3.63,log fit (no 2 peaks),133,True
+c029-hold18-nhshear-bend10,30,17.6,0.446,,761.0,1.76,2 peaks,240,False
+c029-hold18-nocor,17,18.0,0.5,0.592,45.0,9.1,log fit (no 2 peaks),145,True
+c029-hold18-shear-bend10,7,18.0,0.133,0.238,79.2,-5.58,log fit (no 2 peaks),60,True
+c029-hold18-shear-bend5,9,18.0,0.2,0.317,125.1,0.53,log fit (no 2 peaks),79,True
+c029-hold18-visc005,28,18.0,0.825,0.933,70.5,6.96,2 peaks,227,True
+c029-hold18-visc020,30,18.0,0.946,,47.1,5.95,2 peaks,240,False
+c029-hold22-film,25,22.0,0.712,0.835,346.0,10.28,2 peaks,204,True
+c029-hold22-shvisc,25,22.0,0.7,0.833,152.2,9.45,2 peaks,204,True
+c029-hold26-shear,13,25.9,0.4,0.462,69.3,17.74,2 peaks,114,True
+c029-hold26-shvisc,15,25.9,0.437,0.504,105.0,17.39,2 peaks,124,True
