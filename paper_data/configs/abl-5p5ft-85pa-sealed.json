@@ -1,0 +1,28 @@
+{
+ "comment": "Ablation sealed of extra-5p5ft-85pa-shear-fan3.json (only this changed) | base: 5.5 ft dancer, 5.5 in blower ESTIMATED by Froude scaling of the 10 ft curve: shutoff 85 Pa, free flow 0.1904 m3/s; quadratic curve, wall shear, pre-flow, 3 % blower noise | base: Probable LookOurWay 1",
+ "bands": 64,
+ "arm_bands": 10,
+ "implicit_pressure": true,
+ "integrator": "implicit",
+ "p_fan_max": 85,
+ "Q_fan_max": 0.1904,
+ "Cd_out": 0.6,
+ "Cd_ring": 0.8,
+ "outside_air": {
+  "internal_added_mass": true,
+  "external_added_mass": true,
+  "drag_coefficient": 1.2
+ },
+ "momentum_flux": {
+  "spread_diameters": 1.0
+ },
+ "gas_coupling": "sealed",
+ "preflow_s": 0.5,
+ "wall_flow_loads": {
+  "static_pressure": false,
+  "wall_shear": true
+ },
+ "fan_noise_rms": 0.03,
+ "fan_noise_time_s": 0.5,
+ "fan_noise_seed": 1
+}

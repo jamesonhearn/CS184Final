@@ -1,0 +1,235 @@
+%%% -*-BibTeX-*-
+%%% Do NOT edit. File created by BibTeX with style
+%%% ACM-Reference-Format-Journals [18-Jan-2012].
+
+\begin{thebibliography}{16}
+
+%%% ====================================================================
+%%% NOTE TO THE USER: you can override these defaults by providing
+%%% customized versions of any of these macros before the \bibliography
+%%% command.  Each of them MUST provide its own final punctuation,
+%%% except for \shownote{} and \showURL{}.  The latter does
+%%% not use final punctuation, in order to avoid confusing it with
+%%% the Web address.
+%%%
+%%% To suppress output of a particular field, define its macro to expand
+%%% to an empty string, or better, \unskip, like this:
+%%%
+%%% \newcommand{\showURL}[1]{\unskip}   % LaTeX syntax
+%%%
+%%% \def \showURL #1{\unskip}           % plain TeX syntax
+%%%
+%%% ====================================================================
+
+\ifx \showCODEN    \undefined \def \showCODEN     #1{\unskip}     \fi
+\ifx \showISBNx    \undefined \def \showISBNx     #1{\unskip}     \fi
+\ifx \showISBNxiii \undefined \def \showISBNxiii  #1{\unskip}     \fi
+\ifx \showISSN     \undefined \def \showISSN      #1{\unskip}     \fi
+\ifx \showLCCN     \undefined \def \showLCCN      #1{\unskip}     \fi
+\ifx \shownote     \undefined \def \shownote      #1{#1}          \fi
+\ifx \showarticletitle \undefined \def \showarticletitle #1{#1}   \fi
+\ifx \showURL      \undefined \def \showURL       {\relax}        \fi
+% The following commands are used for tagged output and should be
+% invisible to TeX
+\providecommand\bibfield[2]{#2}
+\providecommand\bibinfo[2]{#2}
+\providecommand\natexlab[1]{#1}
+\providecommand\showeprint[2][]{arXiv:#2}
+\makeatletter
+\@ifundefined{NAT@parse@date}{}{\let\NAT@parse@date@orig\NAT@parse@date}
+\@ifundefined{NAT@parse@date}{}{\def\NAT@parse@date#1#2#3#4#5#6@@{\NAT@parse@date@orig#1#2#3#4#5#6@@\def\NAT@tempyear{0000}\def\NAT@tempexlab{{?}}\ifx\NAT@year\NAT@tempyear\ifx\NAT@exlab\NAT@tempexlab\def\NAT@date{[n.\,d.]}\else\edef\NAT@date{[n.\,d.]\NAT@exlab}\fi\fi}}
+\makeatother
+
+\bibitem[Benjamin(1962)]%
+        {Benjamin1962}
+\bibfield{author}{\bibinfo{person}{T.~Brooke Benjamin}.}
+  \bibinfo{year}{1962}\natexlab{}.
+\newblock \showarticletitle{Dynamics of a System of Articulated Pipes Conveying
+  Fluid. {I}. Theory}.
+\newblock \bibinfo{journal}{\emph{Proc. R. Soc. Lond. A}}
+  \bibinfo{volume}{261} (\bibinfo{year}{1962}), \bibinfo{pages}{457--486}.
+\newblock
+\href{https://doi.org/10.1098/rspa.1961.0090}{doi:\nolinkurl{10.1098/rspa.1961.0090}}
+
+
+\bibitem[Cancelli and Pedley(1985)]%
+        {Cancelli1985}
+\bibfield{author}{\bibinfo{person}{Claudio Cancelli} {and}
+  \bibinfo{person}{T.~J. Pedley}.} \bibinfo{year}{1985}\natexlab{}.
+\newblock \showarticletitle{A Separated-Flow Model for Collapsible-Tube
+  Oscillations}.
+\newblock \bibinfo{journal}{\emph{J. Fluid Mech.}}  \bibinfo{volume}{157}
+  (\bibinfo{year}{1985}), \bibinfo{pages}{375--404}.
+\newblock
+\href{https://doi.org/10.1017/S0022112085002427}{doi:\nolinkurl{10.1017/S0022112085002427}}
+
+
+\bibitem[Castillo~Flores and Cros(2009)]%
+        {CastilloFlores2009}
+\bibfield{author}{\bibinfo{person}{F. Castillo~Flores} {and}
+  \bibinfo{person}{A. Cros}.} \bibinfo{year}{2009}\natexlab{}.
+\newblock \showarticletitle{Transition to Chaos of a Vertical Collapsible Tube
+  Conveying Air Flow}.
+\newblock \bibinfo{journal}{\emph{J. Phys.: Conf. Ser.}}  \bibinfo{volume}{166}
+  (\bibinfo{year}{2009}), \bibinfo{pages}{012017}.
+\newblock
+\href{https://doi.org/10.1088/1742-6596/166/1/012017}{doi:\nolinkurl{10.1088/1742-6596/166/1/012017}}
+
+
+\bibitem[Comoretto et~al\mbox{.}(2025)]%
+        {Comoretto2025}
+\bibfield{author}{\bibinfo{person}{Alberto Comoretto},
+  \bibinfo{person}{Harmannus A.~H. Schomaker}, {and} \bibinfo{person}{Johannes
+  T.~B. Overvelde}.} \bibinfo{year}{2025}\natexlab{}.
+\newblock \showarticletitle{Physical Synchronization of Soft Self-Oscillating
+  Limbs for Fast and Autonomous Locomotion}.
+\newblock \bibinfo{journal}{\emph{Science}}  \bibinfo{volume}{388}
+  (\bibinfo{year}{2025}), \bibinfo{pages}{610--615}.
+\newblock
+\href{https://doi.org/10.1126/science.adr3661}{doi:\nolinkurl{10.1126/science.adr3661}}
+
+
+\bibitem[Cros et~al\mbox{.}(2011)]%
+        {Cros2011SkyDancer}
+\bibfield{author}{\bibinfo{person}{Anne Cros}, \bibinfo{person}{Jesse~Alexander
+  Rodr{\'i}guez~Romero}, {and} \bibinfo{person}{Fernando Castillo~Flores}.}
+  \bibinfo{year}{2011}\natexlab{}.
+\newblock \showarticletitle{Sky Dancer: A Complex Fluid-Structure Interaction}.
+  In \bibinfo{booktitle}{\emph{Experimental and Theoretical Advances in Fluid
+  Dynamics}} \emph{(\bibinfo{series}{Environmental Science and Engineering})}.
+  \bibinfo{publisher}{Springer}, \bibinfo{pages}{15--24}.
+\newblock
+\href{https://doi.org/10.1007/978-3-642-17958-7_2}{doi:\nolinkurl{10.1007/978-3-642-17958-7_2}}
+
+
+\bibitem[De~La Rosa~Zambrano and Cros(2012)]%
+        {DeLaRosa2012}
+\bibfield{author}{\bibinfo{person}{H{\'e}ctor~Manuel De~La Rosa~Zambrano} {and}
+  \bibinfo{person}{Anne Cros}.} \bibinfo{year}{2012}\natexlab{}.
+\newblock \showarticletitle{Oscillation Characteristics of a Vertical Soft Pipe
+  Conveying Air Flow}. In \bibinfo{booktitle}{\emph{Environmental Science and
+  Engineering}}. \bibinfo{publisher}{Springer}, \bibinfo{pages}{501--506}.
+\newblock
+\href{https://doi.org/10.1007/978-3-642-27723-8_47}{doi:\nolinkurl{10.1007/978-3-642-27723-8_47}}
+\newblock
+\shownote{[Book title to confirm; not read in full]}.
+
+
+\bibitem[Donato~Angulo et~al\mbox{.}(2022)]%
+        {DonatoAngulo2022}
+\bibfield{author}{\bibinfo{person}{O.~D. Donato~Angulo}, \bibinfo{person}{C.
+  Eloy}, {and} \bibinfo{person}{A. Cros}.} \bibinfo{year}{2022}\natexlab{}.
+\newblock \showarticletitle{Divergence Instability in an Air-Conveying Soft
+  Tube: Analysis of Static Zig-Zag Shapes}.
+\newblock \bibinfo{journal}{\emph{J. Fluids Struct.}}  \bibinfo{volume}{115}
+  (\bibinfo{year}{2022}), \bibinfo{pages}{103765}.
+\newblock
+\href{https://doi.org/10.1016/j.jfluidstructs.2022.103765}{doi:\nolinkurl{10.1016/j.jfluidstructs.2022.103765}}
+
+
+\bibitem[Fei et~al\mbox{.}(2019)]%
+        {Fei2019Strands}
+\bibfield{author}{\bibinfo{person}{Yun~(Raymond) Fei},
+  \bibinfo{person}{Christopher Batty}, \bibinfo{person}{Eitan Grinspun}, {and}
+  \bibinfo{person}{Changxi Zheng}.} \bibinfo{year}{2019}\natexlab{}.
+\newblock \showarticletitle{A Multi-Scale Model for Coupling Strands with
+  Shear-Dependent Liquid}.
+\newblock \bibinfo{journal}{\emph{ACM Trans. Graph.}} \bibinfo{volume}{38},
+  \bibinfo{number}{6} (\bibinfo{year}{2019}).
+\newblock
+\href{https://doi.org/10.1145/3355089.3356532}{doi:\nolinkurl{10.1145/3355089.3356532}}
+
+
+\bibitem[Gay-Balmaz and Putkaradze(2015)]%
+        {GayBalmaz2015}
+\bibfield{author}{\bibinfo{person}{Fran{\c{c}}ois Gay-Balmaz} {and}
+  \bibinfo{person}{Vakhtang Putkaradze}.} \bibinfo{year}{2015}\natexlab{}.
+\newblock \showarticletitle{On Flexible Tubes Conveying Fluid: Geometric
+  Nonlinear Theory, Stability and Dynamics}.
+\newblock \bibinfo{journal}{\emph{J. Nonlinear Sci.}}  \bibinfo{volume}{25}
+  (\bibinfo{year}{2015}), \bibinfo{pages}{889--936}.
+\newblock
+\href{https://doi.org/10.1007/s00332-015-9246-9}{doi:\nolinkurl{10.1007/s00332-015-9246-9}}
+
+
+\bibitem[Gay-Balmaz and Putkaradze(2016)]%
+        {GayBalmaz2016}
+\bibfield{author}{\bibinfo{person}{Fran{\c{c}}ois Gay-Balmaz} {and}
+  \bibinfo{person}{Vakhtang Putkaradze}.} \bibinfo{year}{2016}\natexlab{}.
+\newblock \showarticletitle{Variational Discretizations for the Dynamics of
+  Fluid-Conveying Flexible Tubes}.
+\newblock \bibinfo{journal}{\emph{C. R. M{\'e}canique}}  \bibinfo{volume}{344}
+  (\bibinfo{year}{2016}), \bibinfo{pages}{769--775}.
+\newblock
+\href{https://doi.org/10.1016/j.crme.2016.08.004}{doi:\nolinkurl{10.1016/j.crme.2016.08.004}}
+
+
+\bibitem[Gazit and Dranger(2001)]%
+        {Gazit2001Patent}
+\bibfield{author}{\bibinfo{person}{D. Gazit} {and} \bibinfo{person}{A.~L.
+  Dranger}.} \bibinfo{year}{2001}\natexlab{}.
+\newblock \bibinfo{title}{Apparatus and Method for Providing Inflated
+  Undulating Figures}.
+\newblock \bibinfo{howpublished}{US Patent 6,186,857}.
+\newblock
+
+
+\bibitem[Gjoka et~al\mbox{.}(2024)]%
+        {Gjoka2024Pneumatic}
+\bibfield{author}{\bibinfo{person}{Arvi Gjoka}, \bibinfo{person}{Espen Knoop},
+  \bibinfo{person}{Moritz B{\"a}cher}, \bibinfo{person}{Denis Zorin}, {and}
+  \bibinfo{person}{Daniele Panozzo}.} \bibinfo{year}{2024}\natexlab{}.
+\newblock \showarticletitle{Soft Pneumatic Actuator Design using Differentiable
+  Simulation}. In \bibinfo{booktitle}{\emph{SIGGRAPH Conference Papers}}.
+  \bibinfo{publisher}{ACM}, \bibinfo{address}{New York, NY, USA}.
+\newblock
+\href{https://doi.org/10.1145/3641519.3657467}{doi:\nolinkurl{10.1145/3641519.3657467}}
+
+
+\bibitem[Li et~al\mbox{.}(2021)]%
+        {Li2021CIPC}
+\bibfield{author}{\bibinfo{person}{Minchen Li}, \bibinfo{person}{Danny~M.
+  Kaufman}, {and} \bibinfo{person}{Chenfanfu Jiang}.}
+  \bibinfo{year}{2021}\natexlab{}.
+\newblock \showarticletitle{Codimensional Incremental Potential Contact}.
+\newblock \bibinfo{journal}{\emph{ACM Trans. Graph.}} \bibinfo{volume}{40},
+  \bibinfo{number}{4} (\bibinfo{year}{2021}).
+\newblock
+\href{https://doi.org/10.1145/3450626.3459767}{doi:\nolinkurl{10.1145/3450626.3459767}}
+
+
+\bibitem[Matyka and Ollila(2003)]%
+        {Matyka2003Pressure}
+\bibfield{author}{\bibinfo{person}{Maciej Matyka} {and} \bibinfo{person}{Mark
+  Ollila}.} \bibinfo{year}{2003}\natexlab{}.
+\newblock \showarticletitle{Pressure Model of Soft Body Simulation}. In
+  \bibinfo{booktitle}{\emph{SIGRAD}}.
+\newblock
+
+
+\bibitem[Pa{\"i}doussis(1970)]%
+        {Paidoussis1970}
+\bibfield{author}{\bibinfo{person}{Michael~P. Pa{\"i}doussis}.}
+  \bibinfo{year}{1970}\natexlab{}.
+\newblock \showarticletitle{Dynamics of Tubular Cantilevers Conveying Fluid}.
+\newblock \bibinfo{journal}{\emph{J. Mech. Eng. Sci.}} \bibinfo{volume}{12},
+  \bibinfo{number}{2} (\bibinfo{year}{1970}).
+\newblock
+\href{https://doi.org/10.1243/JMES_JOUR_1970_012_017_02}{doi:\nolinkurl{10.1243/JMES_JOUR_1970_012_017_02}}
+
+
+\bibitem[Skouras et~al\mbox{.}(2014)]%
+        {Skouras2014Inflatable}
+\bibfield{author}{\bibinfo{person}{M{\'e}lina Skouras},
+  \bibinfo{person}{Bernhard Thomaszewski}, \bibinfo{person}{Peter Kaufmann},
+  \bibinfo{person}{Akash Garg}, \bibinfo{person}{Bernd Bickel},
+  \bibinfo{person}{Eitan Grinspun}, {and} \bibinfo{person}{Markus Gross}.}
+  \bibinfo{year}{2014}\natexlab{}.
+\newblock \showarticletitle{Designing Inflatable Structures}.
+\newblock \bibinfo{journal}{\emph{ACM Trans. Graph.}} \bibinfo{volume}{33},
+  \bibinfo{number}{4} (\bibinfo{year}{2014}).
+\newblock
+\href{https://doi.org/10.1145/2601097.2601166}{doi:\nolinkurl{10.1145/2601097.2601166}}
+
+
+\end{thebibliography}

@@ -60,8 +60,12 @@ Cros 2.9 cm tube, growth rate of the tip oscillation (> 0 grows):
 | lumped, matched exit speed (14.0 / 18.0 m/s) | -0.08 /s (stable) | 1.26 /s |
 | uniform | no oscillation | no oscillation |
 
-10 ft (head 60 %, 210 Pa, no collar, 40 deg start): only the full coupling gives repeated folds (max lean 40 deg,
-6 excursions > 15 deg); sealed, lumped and uniform all recover from the start and stand.
+10 ft (head 60 %, 210 Pa, no collar, 40 deg start), at dt 1/240: only the full coupling gives repeated folds (max lean 41 deg,
+5-6 excursions > 15 deg); sealed, lumped and uniform all recover from the start and stand.
+**Correction (2026-12-04):** this 10 ft difference is time-step error. At dt 1/480 and 1/960 the full network also recovers
+and stands (max lean after 1 s: 24 and 17 deg; one excursion, the start; section 8). The sealed 10 ft config also dropped
+blower noise and step control. So the 10 ft rung does not show an effect of in-step coupling; `run_ablation.sh` tests it
+one factor at a time at dt/2.
 
 ## 3. Energy-consistent momentum coupling (before/after)
 
@@ -155,6 +159,16 @@ The repeated folding of the 5.5 ft dancer and the 10 ft sustained sway survive t
 (folds slightly shallower at 10 ft), so the real-dancer comparison holds at a converged step. The 210 Pa case above,
 which sits near the regime boundary, is the one where the default step adds motion.
 
+Cros 2.9 cm film tube at half step (2026-12-04; `out/cros_isolation/c029-hold{14,18}-film-dthalf`, 1 s each):
+
+| Held speed | Growth at 1/240 s | Growth at 1/480 s | Peak tip offset |
+|---|---|---|---|
+| 14 m/s | 2.62 /s | 2.70 /s | 3.2 vs 3.4 mm |
+| 18 m/s | 5.59 /s | 5.57 /s | 27.2 vs 34.7 mm (last frame, kink starting) |
+
+The tip traces agree frame by frame until the kink. The flutter growth, and so the 0.35x onset, does not come from
+step error. The default step is adequate for the Cros results.
+
 ## 9. Data sufficiency for the report (2026-12-03)
 
 | Report element | Data | Status |
@@ -167,3 +181,35 @@ which sits near the regime boundary, is the one where the default step adds moti
 | Regime map | 27 runs | Complete at default dt (dt caveat applies) |
 | Time-step convergence | 10 ft 210 Pa at dt, dt/2, dt/4; 5.5 ft 85/115 Pa and 10 ft head 63 % at dt/2 | Complete for the cases reported |
 | Repeatability | Seeds for 5.5 ft (85 x2, 115 x3), 10 ft weight (x2) | Adequate for the course; single runs elsewhere |
+
+## 10. Fold climb speed (`results/fold-rise.csv`, `fold_rise.py`; 2026-12-04, no new runs)
+
+Comparison target: Castillo Flores & Cros 2009 (doi:10.1088/1742-6596/166/1/012017). On a 39 cm, 4 cm film tube after a collapse, the fold climbed at a roughly constant 1.5 m/s with 18.8 m/s air. They estimated the speed from 0.5 rho v^2 = weight per area of the membrane that shuts the tube, which gives 1.2 m/s for their tube.
+
+Model: the crease is the torso throat whose area ratio is smallest, when that ratio is below 0.5; the climb speed is the slope of rest height against time.
+
+| Runs | Climbs | Climb speed | / base air speed | Weight-pressure estimate |
+|---|---|---|---|---|
+| 5.5 ft 85 Pa (seed 1, seed 2, dt/2) | 4 + 7 + 4 | 1.56-1.81 m/s (medians 1.64-1.69) | 0.34-0.36 | 0.92 m/s |
+| 5.5 ft 115 Pa (4 seeds/runs, dt/2) | 4+2+1+8+3 | 1.86-2.11 m/s (medians 1.97-2.06) | 0.34-0.36 | 0.92 m/s |
+| 10 ft lam08 30 s | 1 | 2.21 m/s | 0.27 | 1.46 m/s |
+| 10 ft head63 (dt, dt/2) | 0 (no crease below 0.5 area) | - | - | - |
+
+- The crease climbs at a near-constant speed from about 0.3-0.6 to 0.85 of the height. The speed is the same across seeds and at dt/2, and rises with blower pressure.
+- Same order as the experiment (1.5 m/s). The model is about 2x the weight-pressure estimate; the experiment was 1.25x its estimate. The two tubes differ greatly in size and in the ratio of air speed to weight pressure (0.35 vs 0.08 of air speed), so this is an order-of-magnitude consistency check, not a match.
+- The ablation's sealed arm (`run_ablation.sh`) should show whether the climb speed depends on the in-step cross-band response.
+
+## 11. Single-factor coupling ablation (`results/ablation.csv`, `run_ablation.sh`; 2026-12-04)
+
+Half step. Each arm changes one setting from A: A full network; B step control off; C bands sealed during the step,
+blower noise kept. Step control is inactive for sealed bands, so B vs C isolates the in-step cross-band response.
+Fold detector as in section 1 (top below 0.85 of upright after 3.5 s).
+
+| Case | A: full | B: step control off | C: sealed |
+|---|---|---|---|
+| 5.5 ft, 85 Pa | 5 folds to 10.8 s, every 2.1 s, lowest 0.44-0.52, back up in 0.53 s, crease climbs 1.69 m/s | 5 folds to 12 s, every 2.1 s, lowest 0.42-0.52, 0.52 s, 1.71 m/s | never folds; top stays at 1.00; no crease |
+| 10 ft, head 63 % | 3 folds (4.8, 6.9, 9.2 s), lowest 0.81, 0.33 s | 4 folds (4.8, 7.2, 9.4, 11.7 s), lowest 0.83-0.85, 0.30 s | never folds; top stays at 1.00 |
+
+- **B vs A.** Step control has no meaningful effect: the top-height traces differ by 0.035-0.039 rms (max 0.11-0.12) after 3.5 s. In A, step control rejected only 4 steps (5.5 ft) and 23 steps (10 ft) in 12 s.
+- **C vs B.** Sealing the bands removes the folding entirely in both cases. With the network, a band's resistance to a volume change within the step is 0.2-4 % of its sealed value (`gas_network.self_stiffness_vs_sealed`). [Inference] A crease must push air out of the bands it collapses, which sealed bands resist at nearly atmospheric stiffness. This fits sealing barely changing the Cros flutter growth (section 2), which bends the tube without collapsing its section.
+- **Cost.** Sealed runs used about a quarter of the Newton iterations (23.7k vs 98.8k at 10 ft; 28.1k vs 125.8k at 5.5 ft). Wall time was about a third, measured with four runs sharing the machine.
