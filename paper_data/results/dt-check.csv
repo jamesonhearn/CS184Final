@@ -1,0 +1,3 @@
+run,dt_s,steps,momentum_work_0_8s_J,coriolis_work_0_8s_J,momentum_work_8_12s_J,newton_iters_median,newton_iters_max,step_rejections,wall_time_min
+12in-lw-210pa-nocol-shear-fan3-12s,0.004167,2979,21.27,-18.0,-0.19,15.0,246,24,101
+12in-lw-210pa-nocol-shear-fan3-dthalf-12s,0.002083,6120,2.22,-3.24,0.0,6.0,37,0,106

@@ -194,7 +194,9 @@ def folds(run, start=3.5, every=3):
 
 print('== Fold timing (real 5.5 ft dancer, demo.mp4: interval 2.54 s, lowest 0.65, recovery 0.53 s, upright gap 0.67 s;'
       ' x1.35 for 10 ft)')
-for run in sorted(glob.glob('out/airchain/5p5ft-*') + glob.glob('out/airchain/12in-lw-210pa-nocol-shear-fan3-*-[23]0s')):
+for run in sorted(glob.glob('out/airchain/5p5ft-*') + glob.glob('out/airchain/12in-lw-210pa-nocol-shear-fan3-*-[23]0s')
+		+ glob.glob('out/airchain/12in-lw-210pa-nocol-shear-*dt*') + glob.glob('out/airchain/12in-lw-210pa-nocol-shear-head63-fan6-12s')
+		+ glob.glob('out/airchain/12in-lw-210pa-nocol-shear-fan3-12s')):
 	if not os.path.isdir(run):
 		continue
 	s = folds(run)

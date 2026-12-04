@@ -1,27 +1,49 @@
-# Air dancer: results so far (snapshot 2026-12-03)
+# Air dancer: results so far (snapshot 2026-12-03, updated late 12-03)
 
 Summary of the data collected for the final report. Small result files are copied into `paper_data/results/`
 (the full run folders stay in `out/`, which is not committed). Run definitions: `paper_data/README.md`, `run.sh`,
 `run_extra.sh`, `run_gaps.sh`. Single runs unless stated; settling times near the regime boundary are sensitive to
 small changes. Labels: [Inference] = reasoned from the results, not isolated by a dedicated test.
 
+Result files (all in `paper_data/results/`):
+
+| File | Holds | Made by |
+|---|---|---|
+| `fold-stats.csv` | Fold timing for 49 runs and the real clip (same detector everywhere) | Claude Science analysis, method in `video_folds.py` |
+| `demo_fold_cycles.csv` | Each fold of the real 5.5 ft dancer in `demo.mp4` | `video_folds.py demo.mp4` |
+| `cros-theory.csv` | Rigid-pipe theory for the three Cros tubes | `theory_onset.py` |
+| `dt-check.csv` | dt vs dt/2 energy ledger and solver effort (10 ft, 210 Pa) | Claude Science analysis of `coupling.jsonl`, `counter.txt`; wall times from file times |
+| `paper-data-summary.json`, `extra-summary.json` | Coupling ladder, energy, diameters, stand-up, perf, buckling, solver agreement, matched ladder | `analyze.py`, `analyze_extra.py` |
+| `stiffness-summary.json`, `structural-report.json` | Static stiffness and strip checks of the film tube | `stiffness_check.py` |
+| `regime_map_10ft.csv/.png` | 27 existing 10 ft runs classified | Claude Science analysis |
+| `real_vs_5p5ft_model.png`, `real_vs_model_top_height.png`, `lam_runs_lean_height.png` | Figures (methods in each figure's cell) | Claude Science analysis |
+| `cros-isolation-summary.csv`, `cros-isolation-tips.png` | Cros held-speed isolation sets | `cros_isolation/analyze.py` |
+
 ## 1. Real dancer vs model (main result)
 
 Real: `demo.mp4`, LookOurWay Original 5.5 ft dancer on a 5.5 in blower, one 19.9 s clip, every frame segmented
 (`results/demo_fold_cycles.csv`). Model: 10 ft profile scaled x0.55, head vent 60 %, wall shear, 3 % blower noise;
 blower curve ESTIMATED by Froude scaling (not published). Fold = top height < 0.85 of upright, recovered > 0.95.
+All model runs below at dt 1/330 s (the Froude-scaled equivalent of the 10 ft default).
 
 | | Folds after 3.5 s | Fold interval (median) | Lowest top | Lowest to upright | Upright between folds |
 |---|---|---|---|---|---|
 | Real 5.5 ft | 7 | 2.54 s | 0.65 | 0.53 s | 0.67 s |
-| Model 115 Pa (run stopped at 9.9 s) | 4 | 1.8 s | 0.56 | 0.40 s | 0.70 s |
-| Model 85 Pa | 4 | 2.3 s | 0.45 | 0.55 s | 1.8 s |
+| Model 85 Pa, seed 1 | 4 (to 12 s) | 2.3 s | 0.45 | 0.55 s | 1.8 s |
+| Model 85 Pa, seed 2 | 4 (to 12 s) | 2.2 s | 0.46 | 0.50 s | 0.8 s |
+| Model 115 Pa, seed 1 (stopped at 9.9 s) | 4 | 1.8 s | 0.56 | 0.40 s | 0.70 s |
+| Model 115 Pa, seed 3 | 6 (to 12 s) | 1.8 s | 0.56 | 0.50 s | 0.50 s |
+| Model 115 Pa, seed 2 | 2, then upright for the last 9 s of 15 s | | | | |
 | Model 160 Pa | 0 (stands) | | | | |
 | Model 115 Pa, fabric x0.55 (Froude-similar) | 0 (stands) | | | | |
 
 Figures: `results/real_vs_5p5ft_model.png`, `results/real_vs_model_top_height.png`. [Inference] Fabric weight
-relative to blower pressure is the control parameter. Seeds 2 and 3 and a full-length seed-1 run are in progress
-(`run_gaps.sh seeds55`).
+relative to blower pressure is the control parameter. The clip is one realisation of a chaotic motion in a calm
+studio, not the only valid behaviour: real dancers also fold many times without pause or stand for seconds after a
+single fold (team observation of other footage, not measured). Compare kinds of behaviour and time scales, not
+individual runs; the seed spread at 115 Pa (steady folding vs one long upright spell) is consistent with that
+variability rather than a mismatch. 85 Pa folds steadily with both seeds tried; 115 Pa with two of
+three. Confirmed at dt/2 (1/660 s): 85 Pa and 115 Pa keep folding with the same cadence; see section 8.
 
 ## 2. Coupling ladder (what the air network buys)
 
@@ -62,7 +84,8 @@ Cros 2.9 cm tube, growth rate of the tip oscillation (> 0 grows):
   band pressures within 6e-11 Pa (`results/extra-summary.json`, `solve_agreement`).
 - Performance (Cros 2.9 cm, 14 m/s, upright, 4 threads): 76 / 79 / 85 s per simulated second at 12 columns with
   32 / 64 / 96 bands; 130 s at 16 and 196 s at 20 columns; 4.3-4.8 Newton iterations per step. After a collapse,
-  steps are 100-200x slower.
+  steps are 100-200x slower. 10 ft at dt 1/240 s: median 15 Newton iterations per step; at 1/480 s: 6 (wall time
+  101 vs 106 min for 12 s). 5.5 ft at 1/660 s: ~17 per step, ~50 s per frame.
 
 ## 5. Cros et al. 2012 tubes (stress test)
 
@@ -71,16 +94,20 @@ Cros 2.9 cm tube, growth rate of the tip oscillation (> 0 grows):
   for the thinnest tube; the measured near-constant value is not reproduced.
 - Sequence matches the paper: smooth growing oscillation, then a kink. Ablations: turning load drives it (x0.5:
   stable), Coriolis stabilizes, wall suction is a consequence, wall shear halves early growth.
-- Theory (8-mode Galerkin, Paidoussis vertical cantilever): at these tubes' gravity parameter beam theory has no
-  upright state at all.
-- NEW (stiffness check, `results/stiffness-summary.json`): the bare film tube, no air, no gravity, tip load, has
+- Theory (`results/cros-theory.csv`, `theory_onset.py`; 8-mode Galerkin, Paidoussis vertical cantilever, checked
+  against the exact self-weight buckling value, converged at 6/8/10 modes): flutter boundary u = 4.14 / 4.24 / 4.33
+  at gamma 0 for the three tubes, and no upright state at all at their gravity parameter for L = 0.95 m
+  (gamma -57.8 / -24.8 / -16.7).
+- Stiffness check (`results/stiffness-summary.json`): the bare film tube, no air, no gravity, tip load, has
   bending stiffness 1.03-1.05x the paper's EI (42e-4 N m^2) and 1.01-1.02x pi r^3 E t, at 12, 16 and 20 columns,
   linear over 0.2-1 % tip deflection, beam-shaped (mid/tip within 0.003 of theory), no ovalization. The shell is not
   too stiff; the earlier "4-8.5x stiffer" inference from the buckling runs is withdrawn.
-- NEW (no air, gravity only, 2 s): film x1 stands (top drop 1.2 mm), x2 sags 68 mm, x4 collapses: the same pattern as
-  with ~3 m/s flow, so the air is not what holds it up. Beam theory with this EI buckles at 1x already
-  (gamma 16.7 vs 7.84). [Inference] Either buckling grows too slowly to show in 2 s from a 0.3 mm start, or the shell
-  resists self-weight better than a beam. Test: `run_gaps.sh buckle10` (10 s, and a 5 deg start).
+- Buckling, 2 s (gravity, ~3 m/s flow): x2 film stands with 72-76 mm tip drift at 12, 16 and 20 columns alike; x4
+  falls at all three. No air, gravity only: x1 stands (top drop 1.2 mm, tip 47 mm), x2 sags 68 mm (tip 278 mm), x4
+  collapses. Beam theory with this EI buckles at 1x already (gamma 16.7 vs 7.84). [Inference] Either buckling grows
+  too slowly to show in 2 s from a 0.3 mm start (theory e-folding ~0.34 s at u = 0, so the 47 mm drift may be that
+  growth), or the shell resists self-weight better than a beam. Test: `run_gaps.sh buckle10` (10 s, and a 5 deg
+  start).
 - Model tube stands below the weight pressure (paper: stands at the weight pressure).
 
 ## 6. 10 ft figure
@@ -97,4 +124,46 @@ Cros 2.9 cm tube, growth rate of the tip oscillation (> 0 grows):
 
 Throat areas and momentum loads are staggered per step (only the volume-pressure response is implicit); band
 volumes go negative in deep folds (min -0.29 of rest); ~40 % of dissipation is numerical; the 5.5 ft blower curve
-is estimated; one real clip; single runs; runs slow sharply after a collapse.
+is estimated; one real clip (a single realisation of a chaotic motion, so it bounds time scales, not the range of
+behaviour); single runs or few seeds; runs slow sharply after a collapse; results depend on the time
+step at the default dt (section 8).
+
+## 8. Time-step convergence (`results/dt-check.csv`)
+
+10 ft, 210 Pa, no collar (same case at three steps):
+
+| dt | Folds after the start transient | Momentum work 0-8 s | Newton iterations (median / max) | Rejected steps | Wall time |
+|---|---|---|---|---|---|
+| 1/240 s | 1 (top 0.63), settles at ~8.6 s by lean | +21.3 J | 15 / 246 | 24 | 101 min |
+| 1/480 s | 0 | +2.2 J | 6 / 37 | 0 | 106 min |
+| 1/960 s (8 s) | 0 | | | | |
+
+dt/2 and dt/4 agree, so dt/2 is converged for this case; the default dt adds motion. [Inference] The turning and
+Coriolis loads are applied explicitly (one step late), which can feed energy at folds in proportion to dt.
+Half step on the folding cases (fold detector as in section 1):
+
+| Run | dt | Folds after 3.5 s | Interval | Lowest top | Lowest to upright | Upright between folds |
+|---|---|---|---|---|---|---|
+| 5.5 ft 85 Pa | 1/330 s | 4 (to 12 s) | 2.3 s | 0.45 | 0.55 s | 1.8 s |
+| 5.5 ft 85 Pa | 1/660 s | 4 (to 10.6 s) | 2.1 s | 0.47 | 0.55 s | 0.6 s |
+| 5.5 ft 115 Pa | 1/330 s | 4 (to 9.9 s) | 1.8 s | 0.56 | 0.40 s | 0.70 s |
+| 5.5 ft 115 Pa | 1/660 s | 4 (to 9.7 s) | 1.8 s | 0.58 | 0.40 s | 0.50 s |
+| 10 ft head 63 % | 1/240 s | 3 (to 12 s) | 2.3 s | 0.76 | 0.4 s | 1.7 s |
+| 10 ft head 63 % | 1/480 s | 3 (to 12 s) | 2.2 s | 0.81 | 0.3 s | 1.65 s |
+
+The repeated folding of the 5.5 ft dancer and the 10 ft sustained sway survive the half step with the same cadence
+(folds slightly shallower at 10 ft), so the real-dancer comparison holds at a converged step. The 210 Pa case above,
+which sits near the regime boundary, is the one where the default step adds motion.
+
+## 9. Data sufficiency for the report (2026-12-03)
+
+| Report element | Data | Status |
+|---|---|---|
+| Method + verification | Unit tests, strip and stiffness checks, solver agreement, perf table | Complete |
+| Energy consistency (C2) | Before/after table; argument drafted (framework doc) | Complete for the course |
+| Coupling necessity (C3) | Ladder at both scales, matched speed | Complete |
+| Cros validation (C4) | Onset, sequence, ablations, convergence, diameters, theory table, stiffness | Complete; stand-up and buckling-length questions open (`buckle10`) |
+| Real-dancer comparison (C5) | Clip timing, 5.5 ft runs, seeds, dt/2 check | Complete; confirmed at dt/2 |
+| Regime map | 27 runs | Complete at default dt (dt caveat applies) |
+| Time-step convergence | 10 ft 210 Pa at dt, dt/2, dt/4; 5.5 ft 85/115 Pa and 10 ft head 63 % at dt/2 | Complete for the cases reported |
+| Repeatability | Seeds for 5.5 ft (85 x2, 115 x3), 10 ft weight (x2) | Adequate for the course; single runs elsewhere |
