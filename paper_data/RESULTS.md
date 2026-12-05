@@ -47,7 +47,7 @@ three. Confirmed at dt/2 (1/660 s): 85 Pa and 115 Pa keep folding with the same 
 
 ## 2. Coupling ladder (what the air network buys)
 
-Same model, simpler air: full (64-band network, implicit) / sealed (bands sealed in the cloth step) / lumped (one
+Same model, simpler air: full (60 torso + 2 x 10 arm bands, implicit) / sealed (bands sealed in the cloth step) / lumped (one
 band, momentum loads on) / uniform (one band, momentum off).
 
 Cros 2.9 cm tube, growth rate of the tip oscillation (> 0 grows):
@@ -81,7 +81,7 @@ one factor at a time at dt/2.
 
 ## 4. Verification
 
-- Unit tests: 82 in `test_air_chain.py`. Structural checks on the Cros film (`results/structural-report.json`):
+- Unit tests: 83 in `test_air_chain.py` (all pass, 2026-12-04). Structural checks on the Cros film (`results/structural-report.json`):
   strip stretch matches E t = 450 N/m (strain 0.0005-0.002, error < 0.2 %), Poisson 0.300; bending energy error
   10 / 5 / 2.5 % at 10 / 20 / 40 intervals (first order).
 - Low-rank (Woodbury) vs dense gas solve, sealed bands, 18 m/s, 0.33 s: identical vertices (0.0 m difference),

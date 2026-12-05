@@ -83,7 +83,7 @@ energy ledger and corrected; one correction comes with a bound showing it never 
 \item A same-model coupling ladder, a single-factor ablation, and a validation against a published
 flapping-tube experiment, reporting where the model matches it and where it does not.
 \item A comparison of folding and recovery time scales with one video of a commercial air dancer, and
-a regime map of what makes a simulated dancer sway, burst or stand.
+a regime map of what makes a simulated dancer fold or stand, with its boundary checked at half the time step.
 \end{enumerate}
 
 The same coupling matters beyond air dancers. Wherever flow through a soft tube is choked by the
@@ -101,12 +101,15 @@ ideal-gas law~\cite{Matyka2003Pressure}. Skouras et al.~\shortcite{Skouras2014In
 inflatable structures with tension-field membranes, and Gjoka et
 al.~\shortcite{Gjoka2024Pneumatic} put chamber pressure energy inside an IPC solver for soft
 pneumatic actuators, with a Sherman--Morrison update for the volume coupling. All of these hold a
-fixed amount of air per chamber; none has flow between chambers or out through vents.
-\pending{add Chen, Wang and Feng (air between cloth and body) with a verified citation}
+fixed amount of air per chamber; none has flow between chambers or out through vents. Chen et
+al.~\shortcite{Chen2013ClothAir} model the air trapped between cloth and a body, again without
+through-flow.
 
 \paragraph{Gas in engineering codes.} Airbag solvers use uniform-pressure control volumes, particle
 gas, or communicating volumes with vents and self-contact, exchanged explicitly over a deployment
-lasting milliseconds. \pending{cite Radioss COMMU1 documentation; Rumpel and Schweizerhof 2003}
+lasting milliseconds; Radioss's COMMU1 volumes, for example, pass mass between chambers once per
+cycle~\cite{AltairCOMMU1}, and Rumpel et al.~\shortcite{Rumpel2005Gas} couple enclosed gas to membranes
+and shells with a consistent linearization of the volume term.
 One-dimensional collapsible-tube models capture flow limitation and self-excited oscillation; in
 Cancelli and Pedley~\shortcite{Cancelli1985} the oscillation is governed by a flow-separation point
 that moves along the tube downstream of a constriction. These models do not fold or self-contact.
@@ -125,8 +128,10 @@ Cros~\shortcite{CastilloFlores2009} filmed a 39\,cm film tube: above onset it sw
 intermittently between standing and chaotic states, standing spells shorten as the flow rises while
 chaotic spells stay near 2\,s, and after a collapse a fold climbs the tube at about 1.5\,m/s, far
 slower than the 18.8\,m/s air, which they attribute to pressure building between the blower and the
-constriction. De La Rosa Zambrano and Cros~\shortcite{DeLaRosa2012} report oscillation
-characteristics of a vertical soft pipe. \pending{not read in full; check before citing} Donato
+constriction. With tubes of the same plastic film (2.3 and 3\,cm), De La Rosa Zambrano and
+Cros~\shortcite{DeLaRosa2013} measured the oscillation that grows at onset until the tube breaks near its base: its frequency is of the order rigid-pipe
+theory predicts, and they found pressure forces two orders of magnitude larger than the bending rigidity, which
+they suggest is what stabilizes the tube. Donato
 Angulo et al.~\shortcite{DonatoAngulo2022} model a hanging film tube as three articulated pipes
 joined by torsional springs whose stiffness they measured: about 50 times higher when the tube is
 pressurised than without airflow. The dancer's patent~\cite{Gazit2001Patent} describes the cycle in
@@ -142,15 +147,16 @@ dancer.
 \subsection{Fabric and contact}
 The tube is a triangle mesh (20 columns for the dancer, 12 for the Cros tubes) simulated by C-IPC
 with barrier contact and implicit Euler steps. Woven nylon uses a tension-field membrane (no stress
-in compression, so it wrinkles) with a lagged friction-like hysteresis ($\mu = 0.18$, from Kawabata
-recovery data); polymer film uses a Neo-Hookean membrane, which carries compression. The choice
+in compression, so it wrinkles) with a lagged friction-like hysteresis ($\mu = 0.18$, from the Kawabata tensile
+resilience of plain-woven polyester filament fabrics, $\mathrm{RT} = 63$--$74\,\%$~\cite{Singha2018},
+with $\mathrm{RT} = (1-\mu)/(1+\mu)$); polymer film uses a Neo-Hookean membrane, which carries compression. The choice
 matters: with the tension field a film tube creases within 0.2--0.3\,s of any finite bend, while the
 Neo-Hookean film swings smoothly first, as in the experiment. Arms are side tubes joined to the torso
 through slots; the head is a flat cap with a vent of 60\,\% of the torso section.
 
 \subsection{Air network}
-Air lives in $N$ bands along the tube, one per row of the torso grid between cuts, plus 10 per arm.
-\pending{band count: the draft said 64 torso bands; the 5.5\,ft run logs 60 (slot rows are merged); confirm for the 10\,ft dancer}
+Air lives in bands along the tube (Figure~\ref{fig:method}): 60 in the torso (one per row of the torso grid, with the arm-slot
+rows and the four rows under the head each merged into one band) plus 10 per arm, 80 in all.
 The bands are tied to rows of the fabric and move with it (a Lagrangian description), while the air
 crosses them as fluxes (an Eulerian one). Each band has a gas mass and the volume enclosed by its
 rings, capped flat. Adjacent bands exchange mass through throats whose areas are measured from the
@@ -220,12 +226,20 @@ translating cylinder) and quadratic normal drag (local coefficient $0.75\,C_d$, 
 cylinder drag). A Darcy wall-shear traction applies the friction of the internal flow to the walls,
 and the blower runs for 0.5\,s before $t=0$ so the simulation starts from steady flow.
 
-\pending{Figure: architecture diagram of fabric, bands, throats, fan and outlets, marking what is implicit and what is per step}
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/method_overview.png}
+\caption{Method overview. (a) The air network: bands of air enclosed by the fabric, joined by throats measured at
+the narrowest section; a crease narrows a throat. The drawing shows eight bands; the dancer has 60 in the torso and
+10 per arm. (b) One time step. Blue stages are solved inside the step, orange ones are lagged one step or checked
+between steps.}
+\label{fig:method}
+\end{figure*}
 
 %% ------------------------------------------------------------------
 \section{Verification}
 
-82 unit tests cover the air model (analytic steady states, derivative checks, fan and outlet laws).
+83 unit tests cover the air model (analytic steady states, derivative checks, fan and outlet laws).
 We do not count mass balance as evidence: the outflow is computed as the residual of the band
 masses, so it closes by construction. The film tube's stretching matches $Et = 450$\,N/m within
 0.2\,\%, and its static bending stiffness under a tip load is 1.03--1.05$\times$ the beam value at
@@ -314,20 +328,24 @@ Case & A: full & B: step ctrl off & C: sealed \\
 \end{tabular}
 \end{table}
 
-\subsection{What makes a dancer sway, burst or stand}
+\subsection{What makes a dancer fold or stand}
 Across 27 runs of the 10\,ft dancer (Figure~\ref{fig:regime}), blower pressure, base stiffness and
 head vent choose the outcome. Low pressure or a soft base keeps it folding; a stiffer base (a
-2--6\,in rigid collar) or 280\,Pa makes it recover and stand; near the boundary it bursts a few times
-and then stands. A 60--62\,\% head vent bursts then stands, 63--64\,\% keeps folding, and a 25\,\%
-vent with large arms (the patent's proportions) stands. Blower fluctuation up to 6\,\% and lateral
-jet wander up to 8$^\circ$ do not restart a settled dancer.
-\pending{most regime-map runs used the default step; mark which outcomes near the boundary were checked at half step}
+2--6\,in rigid collar) or 280\,Pa makes it recover and stand; a 25\,\% vent with large arms (the patent's
+proportions) also stands. At the default step, runs near the boundary burst a few times and then stand. We reran
+those boundary cases at half step, and none of them bursts and then stands: at 210\,Pa a 60\,\% head vent
+recovers and stands, while 62\,\% and 64\,\% keep folding, as does 158\,Pa. So the burst-then-stand outcome
+was step error, and the converged boundary in head vent lies between 60 and 62\,\%. Each of these is one noise
+realisation at the place where seed-to-seed variation is largest, so the boundary is a sample, not a sharp
+threshold. Blower fluctuation up to 6\,\% and lateral jet wander up to 8$^\circ$ do not restart a settled
+dancer.
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{figures/regime_map_10ft.png}
-\caption{Outcome of each 10\,ft run by blower pressure and base collar (left) and by head vent at
-210\,Pa (right); number = maximum lean.}
+\caption{Outcome of each 10\,ft run at the default step by blower pressure and base collar (left) and by head
+vent at 210\,Pa (right); number = maximum lean. At half step the burst-then-stand points resolve to standing (60\,\%
+vent) or sustained folding (62\,\% vent).}
 \label{fig:regime}
 \end{figure}
 
@@ -394,8 +412,8 @@ the tubes start to move but not when.
 \begin{itemize}
 \item \emph{Sequence:} as in the experiment, the 2.9\,cm tube swings with a smooth bent shape and
 growing amplitude, then kinks.
-\item \emph{Onset:} growth rates of 0.4, 2.6, 5.6 and 10.3\,/s at 12, 14, 18 and 22\,m/s put the
-model's onset near 11.6\,m/s, 0.35$\times$ the measured speed; a 16-column mesh gives the same growth
+\item \emph{Onset:} growth rates of 0.5, 2.6, 5.6 and 10.3\,/s at 12, 14, 18 and 22\,m/s put the
+model's onset near 11.5\,m/s (Figure~\ref{fig:cros}), 0.35$\times$ the measured speed; a 16-column mesh gives the same growth
 (2.71 vs.\ 2.62\,/s), and so does half the time step (2.70 vs.\ 2.62\,/s at 14\,m/s, 5.57 vs.\ 5.59\,/s
 at 18\,m/s), so the low onset is not step error.
 \item \emph{Mechanism:} halving the turning load stabilizes the tube; removing the Coriolis term makes
@@ -405,14 +423,26 @@ theory.
 cantilever~\cite{Paidoussis1970} gives a flutter boundary of $u = 4.1$--$4.3$ for these tubes
 without gravity, and no upright state at all at their gravity parameter ($\gamma = -17$ to $-58$).
 The experiment and the model both stand, so the tubes are stiffer in practice than beam theory with
-the reported $EI$; the paper itself notes its $EI$ may be underestimated, and Donato Angulo et
+the reported $EI$; the paper itself notes its $EI$ may be underestimated, Donato Angulo et
 al.~\shortcite{DonatoAngulo2022} note that the sky-dancer onset lies above Pa\"idoussis's
-prediction.
+prediction, and De La Rosa Zambrano and Cros~\shortcite{DeLaRosa2013} propose that internal pressure,
+not bending rigidity, stabilizes these tubes.
 \item \emph{Diameters:} the model is closest to experiment for the thinnest tube (onset between 0.6
 and 0.8$\times$ measured) and does not reproduce the near-constant dimensionless onset across
 diameters.
+\item \emph{Frequency:} in 3\,s runs the growing swing of the 0.95\,m tube has a nondimensional frequency
+$\Omega = \sqrt{(m_f+m_t)/EI}\,\omega L^2$ of 11.0--11.8 at 12--14\,m/s, rising with speed, and a tube shortened to
+0.80\,m swings at $\Omega = 12.1$ (decaying, below its onset). De La Rosa Zambrano and
+Cros~\shortcite{DeLaRosa2013} found the same order (theory 14--16) and the same trends with speed and length.
 \end{itemize}
-\pending{Figure: growth rate vs.\ held speed with theory and measured onset marked; inset tip trace}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/cros_growth.png}
+\caption{Cros 2.9\,cm film tube. (a) Growth rate of the tip oscillation against held air speed at the default
+step (filled) and half step (open), with the model's onset, the gravity-free beam-theory boundary and the measured
+onset. (b) Tip offset at 14 and 18\,m/s at both steps.}
+\label{fig:cros}
+\end{figure}
 
 \subsection{Performance}
 A 2.9\,cm Cros tube costs 76--85\,s of wall time per simulated second at 12 columns (32--96 bands,
@@ -438,8 +468,8 @@ in proportion to the step, as forward Euler does for a spring. Over 8\,s the mom
 $+21.3$\,J of work at 1/240\,s and $+2.2$\,J at 1/480\,s. The error comes from the turning load; the
 Coriolis term removes energy at every step. All results we report were checked or run at half step,
 where half and quarter step agree: the folding cadence, the fold climb speed and the Cros growth rates
-are unchanged, while the 10\,ft ladder difference was step error (Section~\ref{sec:ladder}). Only
-regime-map outcomes near the boundary rest on the default step. Moving the turning load inside the
+are unchanged, while the 10\,ft ladder difference was step error (Section~\ref{sec:ladder}). The regime map's
+boundary cases were rerun at half step as well, and the burst-then-stand outcome did not survive. Moving the turning load inside the
 Newton solve is the full fix; it is a follower force with no energy, so it needs a non-symmetric
 solve and a residual-based line search in C-IPC.
 \item \emph{Coupling.} Throat areas and the asymmetric part of the network response are lagged a
