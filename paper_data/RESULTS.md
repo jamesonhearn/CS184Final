@@ -213,3 +213,46 @@ Fold detector as in section 1 (top below 0.85 of upright after 3.5 s).
 - **B vs A.** Step control has no meaningful effect: the top-height traces differ by 0.035-0.039 rms (max 0.11-0.12) after 3.5 s. In A, step control rejected only 4 steps (5.5 ft) and 23 steps (10 ft) in 12 s.
 - **C vs B.** Sealing the bands removes the folding entirely in both cases. With the network, a band's resistance to a volume change within the step is 0.2-4 % of its sealed value (`gas_network.self_stiffness_vs_sealed`). [Inference] A crease must push air out of the bands it collapses, which sealed bands resist at nearly atmospheric stiffness. This fits sealing barely changing the Cros flutter growth (section 2), which bends the tube without collapsing its section.
 - **Cost.** Sealed runs used about a quarter of the Newton iterations (23.7k vs 98.8k at 10 ft; 28.1k vs 125.8k at 5.5 ft). Wall time was about a third, measured with four runs sharing the machine.
+
+## 12. Cros swing frequency before the kink (`results/cros_frequency.csv`, `run_cros_freq.sh`; 2026-12-04)
+
+Comparison target: De La Rosa Zambrano & Cros 2013 (doi:10.1007/978-3-642-27723-8_47). Same film, 2.3 and 3 cm tubes. They measured the growing swing just above onset as Omega = sqrt((m_f+m_t)/EI) * omega * L^2: of the order of Paidoussis's 14-16 (beta < 0.3), rising with air speed and falling as |gamma| = (m_f+m_t) L^3 g / EI grows.
+
+Model: 2.9 cm film tube, 3 s at the default step (it matches half step, section 8).
+- Frequency: from the zero crossings of the signed tip swing after 0.3 s (FFT peak as a check).
+- Growth: from the swing peaks.
+
+| Tube | Speed | gamma | Swing | Frequency | Omega | Growth |
+|---|---|---|---|---|---|---|
+| 0.95 m | 12 m/s | 16.7 | grows | 1.37 Hz | 11.0 | +0.49 /s |
+| 0.95 m | 13 m/s | 16.7 | grows | 1.47 Hz | 11.8 | +1.30 /s |
+| 0.95 m | 14 m/s | 16.7 | grows (to 250 mm) | 1.45 Hz | 11.6 | +3.05 /s |
+| 0.80 m | 14 m/s | 10.0 | decays | 2.13 Hz | 12.1 | -0.34 /s |
+| 0.65 m | 14 m/s | 5.4 | decays fast, 0.4 mm | - | - | -2.14 /s |
+
+- Omega 11-12 is the same order as the 14-16 that theory gives and the experiment matched, about 20 % lower.
+- Omega rises with speed (12 to 13 m/s) and as the tube shortens (|gamma| 16.7 to 10.0), the trends De La Rosa Zambrano & Cros report.
+- Caveats:
+  - The 0.80 m point is a decaying swing below its own onset, while they measured above onset.
+  - Only two lengths give a frequency; the 0.65 m swing dies before one full period.
+  - The 14 m/s FFT peak (1.11 Hz) is pulled low by the large late swing; the zero-crossing value is used.
+- Shorter tubes are more stable at the same speed (0.80 m and 0.65 m decay at 14 m/s while 0.95 m grows), as beam theory predicts for smaller |gamma|.
+
+## 13. Regime-map boundary at half step (`results/regime_dt_check.csv`, `run_regime_dt.sh`; 2026-12-05)
+
+10 ft dancer, 12 s, dt 1/480 s against the default 1/240 s. Same recipe otherwise.
+- Classification: sustained if the lean in the last 2 s exceeds 15 deg; else "bursts, then stands" if there were 2 or more excursions past 15 deg; else "recovers and stands".
+
+| Case | 1/240 s | 1/480 s |
+|---|---|---|
+| 210 Pa, head 60 %, 3 % noise (section 8) | bursts, then stands | recovers and stands |
+| 210 Pa, head 60 %, 6 % noise | bursts, then stands (settled 5.3 s) | recovers and stands (settled 2.9 s) |
+| 210 Pa, head 62 %, 6 % noise | bursts, then stands (settled 7.0 s) | **sustained folding** (10 excursions, 5 folds, lean 37 deg in the last 2 s) |
+| 210 Pa, head 64 %, 3 % noise | sustained folding | sustained folding |
+| 158 Pa, head 60 %, 3 % noise, current model | (older 158 Pa runs lacked shear and noise) | sustained folding |
+
+- At the converged step no run bursts and then stands. That outcome was step error, and it resolves either way: to standing at a 60 % vent, to sustained folding at 62 %.
+- So the stand/fold boundary in head vent at 210 Pa sits between 60 and 62 % at half step, against "62-63 %" at the default step.
+- Low pressure (158 Pa) keeps the current model folding.
+- Each case is one noise realisation, and the boundary is where seed-to-seed variation is largest (compare the 5.5 ft seeds in section 1). Treat the 60-62 % placement as one sample, not a sharp threshold.
+- The regime-map figure (`results/regime_map_10ft.png`) is still drawn from default-step runs. Its "bursts, then stands" points should be read as boundary cases.
