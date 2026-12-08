@@ -22,7 +22,7 @@ add_executable(air_test src/main.cpp)
 target_link_libraries(air_test PRIVATE air_chamber)
 
 add_library(tube_geometry src/tube_geometry.cpp)
-target_include_directories(tube_geometry PUBLIC include ${PROJECT_SOURCE_DIR}/../CGL/include)
+target_include_directories(tube_geometry PUBLIC include)
 set_target_properties(air_chamber tube_geometry PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_executable(geometry_test src/geometry_test.cpp)
 target_link_libraries(geometry_test PRIVATE tube_geometry)

@@ -61,8 +61,12 @@ A saved .blend alone does not animate; re-run the script to get the handler back
   starts from) and `--label 'Nov 14\nfirst textile tube'` (placard; `\n` = new line). The camera passes one dancer
   every `--track-dt` s (default 1.6); each starts playing `--track-lead` s (1.2) before the camera is centred on it and
   holds its first/last frame before/after. `--track-hold S` adds S seconds at the end, stopped on the last dancer and
-  slowly moving in on it. render_shots.ps1 renders shot 17 without motion blur (readable placards). Caches in
-  `out/video/prog/`.
+  slowly moving in on it. `--track-step F` makes the camera stop-and-go: it stands still on each dancer for F x
+  track-dt (shot 17: 0.6 x 2.1 = 1.26 s) and eases to the next one in between (0 = constant glide). `--labels
+  placard|screen|both`: placards in the scene, a caption fixed in the lower left of the frame (no box, thin dark
+  outline) that fades out and the next one in as the camera passes between dancers (`--caption-fade S`, default
+  0.35 s each way), or both. Shot 17: steady glide + screen captions. render_shots.ps1 renders it without motion blur.
+  Caches in `out/video/prog/`.
 - `pressure_panel.py` filters one-frame spikes out of the profile (median over 5 frames x 3 slices, then a 3-frame
   average); the pressure map stays raw. `--raw-profile` turns the filter off.
 - `render_packet_failure.py`: blooper scene of the original packet solver (CS184Final/out/cipc/
@@ -102,3 +106,17 @@ Notes
 - Collapsed bands can show artefact pressures (findings F-13); the percentile ramp keeps them from dominating.
 - Render speed: Eevee on a desktop GPU is typically well under a second per 1080p frame [Unverified on this machine];
   CPU-only software rendering took ~5 s per 960x540 frame in testing.
+
+## Separate shot scripts (not in render_shots.ps1)
+
+- `render_bullet_long.ps1`: `21_bullet_time_long`, 10 s bullet time of one fold (5.2-6.2 s at 0.1x) + data panel.
+- `render_energy_lineup.ps1`: `22_energy_lineup`, static shot of the energy-bug set (fixed, each bug undone, all
+  undone; F-66) with placards; also writes `out/video/gifs/22_energy_lineup.gif`. Uses two options added for it:
+  `--front-height F` (front camera lens height as a fraction of the dancer height) and `--placard-scale S`; gallery
+  style is now lit when the camera is not `track`.
+- GIFs for slides: `out/video/gifs/` (15 fps, 960 px wide; 01 at 1200 px; `09_lot_pandown_small.gif` 12 fps 720 px).
+- `render_extra_lineups.ps1`: `23_coupling_ladder` (Cros 2.9 cm tube at 18 m/s, four air models), `24_seed_lineup`
+  (5.5 ft, 115 Pa, three seeds), `25_cros_speed` (Cros tube at 12 / 14 / 18 m/s); `-Only` picks shots. The Cros
+  shots use `--exaggerate 5` (sideways motion x5, said in the `--note` text). Other options added for these:
+  `--note TEXT` (fixed top-left text), `--placard-gap M` (placard distance in front of each dancer).
+  Cros caches: `out/video/cros/` (bake_run.py of the runs in out/cros_isolation and out/paper_data). Charts: `out/video/charts/`.

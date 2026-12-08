@@ -91,7 +91,8 @@ $shots = [ordered]@{
 		"$P\12in-lw-210pa-nocol-shear-fan3-12s.npz", '--clip-start', '1.0', '--label', 'Dec 2\nbursts, then settles',
 		"$P\12in-lw-210pa-nocol-shear-fan3-jw5-cf050-lam08-12s.npz", '--clip-start', '8.5', '--label', 'Dec 3\nfabric weight: fold + snap',
 		"$V\5p5ft-85pa-sd052-dthalf-12s.npz", '--clip-start', '4.0', '--label', 'Dec 4\n5.5 ft, like the real one',
-		'--style', 'gallery', '--camera', 'track', '--track-dt', '1.8', '--track-hold', '4')
+		'--style', 'gallery', '--camera', 'track', '--track-dt', '2.1', '--track-hold', '4',
+		'--labels', 'screen')   # steady glide; caption fixed on screen, fading from one dancer to the next
 	# ---- air / cloth interaction (added 12-05), same fold and timing as 04 (4.6-8.2 s at half speed)
 	# 18: fabric colored by air speed, glowing rings at every 3rd throat (white = open, red = pinched), exhaust jets
 	'18_air_flow'     = @($A, '--style', 'pressure', '--color-by', 'speed', '--rings', '3', '--jets', '--camera', 'orbit',

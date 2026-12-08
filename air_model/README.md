@@ -141,7 +141,7 @@ different source model and are rejected, not silently sorted.
 The mesh is given by vertex positions `x` and triangles `tris` (3 vertex indices each,
 ordered so that the normal points out of the tube). `bottomRing` and `topRing` list the
 indices of the boundary vertices, in either traversal direction. Only `x`
-changes over time. `geometry_test` uses `CGL::Vector3D` from `../CGL/include`.
+changes over time. Geometry code uses the small `air::Vec3` type in `include/vec3.h`.
 
 - **Volume.** The open tube is closed by two virtual caps, each a fan of triangles around
 	the ring center. Cap winding reverses the fabric's directed boundary edges, independent

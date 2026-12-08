@@ -5,6 +5,18 @@ This guide covers building, generating tube geometry, running simulations,
 and viewing recorded results. See the [design guide](docs/CIPC-DESIGN.md)
 for planned airflow/coupling modules, ownership, and integration checks.
 
+## Repository layout
+
+- `tools/cipc-validation/` - C-IPC build script, gas patch, air-chain driver, run profiles, tests
+- `air_model/` - C++ air chamber and tube-geometry library with Python bindings (`cipc_air`)
+- `paper_data/` - result harness and figures for the paper
+- `cros_isolation/` - Cros film-tube comparison runs
+- `tools/video/` - rendering scripts for clips
+- `paper/` - LaTeX sources (`main.tex` is the submitted report)
+- `docs/` - design notes and literature review
+
+The CS184 HW4 cloth simulator this repo started from has been removed; see git history.
+
 ## Product-scale geometry
 
 Profiles `profiles/ten-foot-open.json` and `profiles/ten-foot-restricted.json`

@@ -39,3 +39,16 @@ scratch/
 /AIRCHAIN-SESSION-NOTES.md
 /*.xlsx
 /*.mp4
+
+# Large run archives
+*.tar.zst
+
+# LaTeX build outputs (main.pdf is the only committed PDF)
+paper/*.aux
+paper/*.bbl
+paper/*.blg
+paper/*.out
+paper/*.log
+paper/*.synctex.gz
+paper/*.pdf
+!paper/main.pdf

@@ -4,8 +4,8 @@
 #include <pybind11/stl.h>
 namespace py=pybind11;
 using Points=std::vector<std::array<double,3>>;
-std::vector<CGL::Vector3D> vectors(const Points& points) {
-  std::vector<CGL::Vector3D> result;
+std::vector<air::Vec3> vectors(const Points& points) {
+  std::vector<air::Vec3> result;
   for(const auto& p:points) result.emplace_back(p[0],p[1],p[2]);
   return result;
 }
@@ -28,7 +28,7 @@ PYBIND11_MODULE(cipc_air,m) {
   m.def("tube_volume",[](const Points& x,const std::vector<Tri>& f,const std::vector<int>& b,const std::vector<int>& t){return tubeVolume(vectors(x),f,b,t);});
   m.def("opening_area",[](const Points& x,const std::vector<int>& r){return openingArea(vectors(x),r);});
   m.def("pressure_forces",[](const Points& x,const std::vector<Tri>& f,double p){
-	auto points=vectors(x); std::vector<CGL::Vector3D> force(points.size());
+	auto points=vectors(x); std::vector<air::Vec3> force(points.size());
 	addPressureForces(points,f,p,force); Points result;
 	for(const auto& v:force) result.push_back({v.x,v.y,v.z});
 	return result;

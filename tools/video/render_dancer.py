@@ -61,6 +61,25 @@ def parse_args(argv):
 	p.add_argument('--track-pad', type=float, default=1.2, help='track camera: seconds before the first / after the last dancer')
 	p.add_argument('--track-hold', type=float, default=0.0,
 		help='track camera: extra seconds at the end, camera stopped on the last dancer and slowly moving in on it')
+	p.add_argument('--track-step', type=float, default=0.0,
+		help='track camera: fraction of --track-dt the camera stands still on each dancer (e.g. 0.6), easing between '
+		'dancers, so labels are read while the image is still; 0 = glide at constant speed')
+	p.add_argument('--note', type=str, default=None,
+		help='fixed text in the top left of the frame for the whole shot (\\n for a new line)')
+	p.add_argument('--exaggerate', type=float, default=1.0,
+		help='multiply sideways motion (from the first frame) by this factor, for runs whose motion is millimetres; '
+		'label the shot (e.g. "sideways motion x5")')
+	p.add_argument('--front-height', type=float, default=None,
+		help='front camera: lens height as a fraction of the dancer height (default: level with the target, 0.55)')
+	p.add_argument('--placard-gap', type=float, default=None,
+		help='gallery placards: distance in front of each dancer (m); default 1.3 (x sqrt of --placard-scale above 1)')
+	p.add_argument('--placard-scale', type=float, default=1.0,
+		help='gallery placards: size factor (e.g. 2.5 for a static wide shot of 10 ft dancers)')
+	p.add_argument('--caption-fade', type=float, default=0.35,
+		help='gallery --labels screen: seconds each caption takes to fade in / out')
+	p.add_argument('--labels', choices=['placard', 'screen', 'both'], default='placard',
+		help='gallery: placard = signs in front of the dancers; screen = fixed caption in the lower left of the frame '
+		'that fades from one dancer to the next as the camera passes; both = both')
 	p.add_argument('--layout', choices=['row', 'lot'], default=None,
 		help='row: evenly spaced in a line; lot: spaced along a car-lot frontage, alternate dancers set back '
 		'(default: lot for --style carlot, else row). Use the same layout for the carlot and pressure renders of a '
@@ -134,10 +153,15 @@ def hex_rgb(h):
 # ----------------------------------------------------------------------------- data
 
 class Run:
-	def __init__(self, path, x_offset, t_offset, window=None, orient=True, azimuth_deg=0.0, mirror=False, y_offset=0.0):
+	def __init__(self, path, x_offset, t_offset, window=None, orient=True, azimuth_deg=0.0, mirror=False, y_offset=0.0,
+			exaggerate=1.0):
 		d = np.load(path, allow_pickle=False)
 		pos = d['positions']  # (F, V, 3), y up
 		p = np.stack([pos[..., 0], -pos[..., 2], pos[..., 1]], axis=-1).astype(np.float64)  # z up, base at x = y = 0
+		if exaggerate != 1.0:
+			# visual aid for tiny motions (--exaggerate): scale every vertex's sideways (x, y) displacement from the
+			# first frame; heights are left alone. Label the shot when this is used.
+			p[..., :2] = p[0, :, :2] + exaggerate*(p[..., :2] - p[0, :, :2])
 		times = d['times']
 		# Turn the dancer about its vertical axis so its main sway plane faces the camera (x-z plane). The setup is
 		# axisymmetric, so this changes only the viewpoint, not the physics.
@@ -807,7 +831,7 @@ def make_runs(args):
 		window = (0.0, 1e9)
 		args.start, args.speed = 0.0, 1.0
 		args.end = 2*args.track_pad + (n - 1)*args.track_dt + args.track_hold
-	runs = [Run(c, x, offsets[k], window, not args.no_orient, args.azimuth, args.mirror, y)
+	runs = [Run(c, x, offsets[k], window, not args.no_orient, args.azimuth, args.mirror, y, args.exaggerate)
 		for k, (c, x, y) in enumerate(zip(args.caches, xs, ys))]
 	if args.camera == 'track':
 		for k, r in enumerate(runs):
@@ -920,17 +944,26 @@ def setup_track(scene, cam, target, runs, xs, H, dist, frames, args):
 	fps = args.fps
 	def x_at(t):
 		return xs[0] + (t - args.track_pad)/args.track_dt*sp
-	# constant speed up to the last dancer, then ease to a stop on it and hold for the end pad
 	t_last = args.track_pad + (len(runs) - 1)*args.track_dt
 	f_last = 1 + int(round(t_last*fps))
-	rig.location = (x_at(0.0), 0, 0); rig.keyframe_insert('location', frame=1)
-	rig.location = (x_at(t_last - 0.5*args.track_dt), 0, 0); rig.keyframe_insert('location', frame=max(2, f_last - int(0.5*args.track_dt*fps)))
-	rig.location = (xs[-1], 0, 0); rig.keyframe_insert('location', frame=f_last + int(0.4*args.track_dt*fps))
-	for fc in _fcurves(rig):
-		kps = fc.keyframe_points
-		for i, kp in enumerate(kps):
-			kp.interpolation = 'LINEAR' if i == 0 else 'BEZIER'
-			kp.handle_left_type = kp.handle_right_type = 'AUTO_CLAMPED'
+	if args.track_step > 0:
+		# stop-and-go: stand still on dancer k for step*dt around its centre time, ease to the next one in between
+		for f, x in track_stops(len(runs), xs, args):
+			rig.location = (x, 0, 0); rig.keyframe_insert('location', frame=f)
+		for fc in _fcurves(rig):
+			for kp in fc.keyframe_points:
+				kp.interpolation = 'BEZIER'
+				kp.handle_left_type = kp.handle_right_type = 'AUTO_CLAMPED'  # flat at equal neighbours = full stop
+	else:
+		# constant speed up to the last dancer, then ease to a stop on it and hold for the end pad
+		rig.location = (x_at(0.0), 0, 0); rig.keyframe_insert('location', frame=1)
+		rig.location = (x_at(t_last - 0.5*args.track_dt), 0, 0); rig.keyframe_insert('location', frame=max(2, f_last - int(0.5*args.track_dt*fps)))
+		rig.location = (xs[-1], 0, 0); rig.keyframe_insert('location', frame=f_last + int(0.4*args.track_dt*fps))
+		for fc in _fcurves(rig):
+			kps = fc.keyframe_points
+			for i, kp in enumerate(kps):
+				kp.interpolation = 'LINEAR' if i == 0 else 'BEZIER'
+				kp.handle_left_type = kp.handle_right_type = 'AUTO_CLAMPED'
 	# hold: once stopped, move in slowly on the last dancer so its full height fills the frame
 	if args.track_hold > 0:
 		last = runs[-1]; hl = last.height + last.inlet
@@ -946,21 +979,137 @@ def setup_track(scene, cam, target, runs, xs, H, dist, frames, args):
 		lo.parent = rig
 
 
-def add_placards(runs, xs, H, labels):
-	"""Small upright dark placards with white text in front of each dancer."""
+def track_windows(n, args):
+	"""(first, last) frame the track camera stands still on each dancer (stop-and-go mode). No Blender needed."""
+	fps = args.fps; dw = min(0.9, args.track_step)*args.track_dt
+	out = []
+	for k in range(n):
+		tc = args.track_pad + k*args.track_dt
+		out.append((1 + int(round((tc - 0.5*dw)*fps)), 1 + int(round((tc + 0.5*dw)*fps))))
+	return out
+
+
+def track_stops(n, xs, args):
+	"""Keyframes (frame, x) of the stop-and-go track camera: start a pad before the first dancer, then arrive at and
+	leave each dancer. The last dancer has only its arrival; the camera stays there (the hold follows)."""
+	sp = (xs[1] - xs[0]) if len(xs) > 1 else 1.0
+	keys = [(1, xs[0] - args.track_pad/args.track_dt*sp)]
+	for k, (fa, fb) in enumerate(track_windows(n, args)):
+		keys.append((max(fa, keys[-1][0] + 1), xs[k]))
+		if k < n - 1:
+			keys.append((fb, xs[k]))
+	return keys
+
+
+def caption_windows(n, frames, args):
+	"""(first, last) frame each dancer's on-screen caption is shown. Stop-and-go camera: while it stands on the dancer.
+	Glide: from the midpoint before the dancer to the midpoint after it, so one caption hands over to the next while
+	the camera is between two dancers. The last caption stays to the end."""
+	fps = args.fps
+	if args.track_step > 0:
+		wins = track_windows(n, args)
+	else:
+		mid = lambda k: 1 + int(round((args.track_pad + (k - 0.5)*args.track_dt)*fps))
+		wins = [(max(1, mid(k)), mid(k + 1)) for k in range(n)]
+	wins[-1] = (wins[-1][0], frames + 1)
+	return wins
+
+
+def _fading_material(name, hexcol, emission):
+	m = plain_material(name, hex_rgb(hexcol), 0.5, emission=emission)
+	for a_, v_ in (('surface_render_method', 'BLENDED'), ('blend_method', 'BLEND')):
+		try:
+			setattr(m, a_, v_)
+		except (AttributeError, TypeError):
+			pass
+	return m
+
+
+def add_screen_labels(cam, runs, labels, frames, args, half_w_tan, half_h_tan):
+	"""Caption in the lower left of the frame (parented to the camera, so it never moves), one per dancer. Each fades
+	in, stays, and fades out as the next one fades in (--caption-fade s). No box: white text with a thin dark outline
+	behind it so it stays readable over the pale floor. Emission only and no shadows, so it looks the same in every
+	frame."""
+	d = 0.5                                   # caption plane distance in front of the lens (m)
+	hh, hw = half_h_tan*d, half_w_tan*d       # half height / width of the frame at that distance
+	size = 0.055*2*hh                         # text height: ~5.5 % of the frame height per line
+	x0, y0 = -0.92*hw, -0.66*hh               # top-left corner of the first line
+	nf = max(1, int(round(args.caption_fade*args.fps)))
+	for k, (fa, fb) in enumerate(caption_windows(len(runs), frames, args)):
+		if k >= len(labels) or not labels[k]:
+			continue
+		lines = labels[k].split('\\n')
+		mats = []
+		for i, line in enumerate(lines):
+			date = (i == 0 and len(lines) > 1)
+			fs = size*(0.8 if date else 1.0)
+			y = y0 - 1.15*size*i
+			for outline in (False, True):
+				if outline:
+					m = _fading_material(f'cap{k}_{i}_outline', '#05070c', 0.0); peak = 0.8
+				else:
+					m = _fading_material(f'cap{k}_{i}', '#f2b36b' if date else '#f2f4f8', 1.6); peak = 1.0
+				cu = bpy.data.curves.new(f'cap{k}_{i}', 'FONT'); cu.body = line; cu.size = fs
+				cu.align_x = 'LEFT'; cu.align_y = 'TOP'
+				if outline:
+					cu.offset = 0.05*fs        # fattened copy behind the text = outline
+				o = bpy.data.objects.new(f'caption{k}_{i}' + ('_ol' if outline else ''), cu)
+				bpy.context.scene.collection.objects.link(o)
+				o.data.materials.append(m); o.parent = cam
+				o.location = (x0, y, -d - (0.001 if outline else 0.0))
+				for attr in ('visible_shadow', 'visible_diffuse', 'visible_glossy'):
+					if hasattr(o, attr):
+						setattr(o, attr, False)
+				mats.append((m, peak))
+		# fade in over nf frames from fa, fade out over nf frames ending at fb (the next caption starts at fb)
+		keys = [(fa, 0.0), (fa + nf, 1.0)]
+		if fb <= frames:
+			keys += [(max(fa + nf + 1, fb - nf), 1.0), (fb, 0.0)]
+		if fa > 1:
+			keys = [(1, 0.0)] + keys
+		for m, peak in mats:
+			alpha = principled(m.node_tree.nodes).inputs['Alpha']
+			for f, v in keys:
+				alpha.default_value = v*peak
+				alpha.keyframe_insert('default_value', frame=f)
+			ad = m.node_tree.animation_data
+			if ad and ad.action:
+				for fc in _fcurves(m.node_tree):
+					for kp in fc.keyframe_points:
+						kp.interpolation = 'BEZIER'
+						kp.handle_left_type = kp.handle_right_type = 'AUTO_CLAMPED'
+
+
+def add_screen_note(cam, text, half_w_tan, half_h_tan):
+	"""Fixed note in the lower left of the frame for the whole shot (--note), e.g. "sideways motion x5"."""
+	m = plain_material('screen_note', hex_rgb('#f2b36b'), 0.5, emission=1.6)
+	d = 0.5; hh, hw = half_h_tan*d, half_w_tan*d; size = 0.045*2*hh
+	for i, line in enumerate(text.split('\\n')):
+		cu = bpy.data.curves.new(f'note{i}', 'FONT'); cu.body = line; cu.size = size
+		cu.align_x = 'LEFT'; cu.align_y = 'TOP'
+		o = bpy.data.objects.new(f'note{i}', cu); bpy.context.scene.collection.objects.link(o)
+		o.data.materials.append(m); o.parent = cam
+		o.location = (-0.94*hw, 0.90*hh - 1.2*size*i, -d)
+		for attr in ('visible_shadow', 'visible_diffuse', 'visible_glossy'):
+			if hasattr(o, attr):
+				setattr(o, attr, False)
+
+
+def add_placards(runs, xs, H, labels, scale=1.0, gap=None):
+	"""Small upright dark placards with white text in front of each dancer (--placard-scale enlarges them)."""
 	plate = _mat('placard', '#11151f', 0.6)
 	txt = _mat('placard_txt', '#f2f4f8', 0.5, emission=0.6)
 	for k, r in enumerate(runs):
 		if k >= len(labels) or not labels[k]:
 			continue
 		lines = labels[k].split('\\n')
-		fs = 0.09
-		w = max(0.7, 0.062*max(len(s) for s in lines)); h = 0.08 + 0.12*len(lines)
-		y = r.y - 1.3
+		fs = 0.09*scale
+		w = max(0.7, 0.062*max(len(s) for s in lines))*scale; h = (0.08 + 0.12*len(lines))*scale
+		y = r.y - (gap if gap is not None else 1.3*max(1.0, scale**0.5))
 		# low, slightly tilted back like a museum label, in front of and below the dancer
-		_box(f'placard{k}', (w, 0.03, h), (r.x, y, 0.03 + h/2), plate)
+		_box(f'placard{k}', (w, 0.03*scale, h), (r.x, y, 0.03 + h/2), plate)
 		for i, line in enumerate(lines):
-			_text(line, fs, (r.x, y - 0.02, 0.03 + h - 0.09 - 0.12*i), txt, extrude=0.002)
+			_text(line, fs, (r.x, y - 0.02*scale, 0.03 + h - (0.09 + 0.12*i)*scale), txt, extrude=0.002*scale)
 
 
 
@@ -1291,7 +1440,7 @@ def build(args):
 
 	# lights (key warm, fill, cool rim); scaled to the figure. The car lot is lit by its sun and sky instead.
 	cx = float(np.mean(xs)); tz = 0.55*H
-	if style not in ('carlot', 'gallery'):
+	if style not in ('carlot', 'gallery') or (style == 'gallery' and args.camera != 'track'):
 		span_l = max(1.0, (max(xs) - min(xs))/H + 1.0) if n > 1 else 1.0
 		if args.solo is not None:  # light the one dancer that is shown
 			cx = runs[args.solo].x; span_l = 1.0
@@ -1350,7 +1499,7 @@ def build(args):
 		target.location = (cx, 0, bottom + cam_data.ortho_scale/2*(ry/rx if rx >= ry else 1.0))
 		cam.location = (cx, -10*height, target.location.z)
 	elif cam_mode == 'front':
-		cam.location = (cx, -dist, tz)
+		cam.location = (cx, -dist, tz if args.front_height is None else args.front_height*H)
 	elif cam_mode in ('pandown', 'pushin', 'pullout', 'reveal', 'track'):
 		pass  # keyframed below, once the frame count is known
 	else:
@@ -1378,7 +1527,12 @@ def build(args):
 	if cam_mode == 'track':
 		setup_track(scene, cam, target, runs, xs, H, dist, frames, args)
 	if style == 'gallery':
-		add_placards(runs, xs, H, args.label or [])
+		if args.labels in ('placard', 'both'):
+			add_placards(runs, xs, H, args.label or [], args.placard_scale, args.placard_gap)
+		if args.labels in ('screen', 'both') and cam_mode == 'track':
+			add_screen_labels(cam, runs, args.label or [], frames, args, half_w_tan, half_h_tan)
+	if args.note:
+		add_screen_note(cam, args.note, half_w_tan, half_h_tan)
 	if cam_mode in ('pandown', 'pushin', 'pullout', 'reveal'):
 		animate_camera_move(cam_mode, cam, target, runs, xs, ys, H, dist, frames, args, half_h_tan)
 	if transition:

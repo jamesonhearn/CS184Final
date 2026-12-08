@@ -5,17 +5,17 @@
 #include <set>
 #include <stdexcept>
 
-using namespace CGL;
+using air::Vec3;
 namespace {
 using Edge = std::pair<int,int>;
-void finite(const Vector3D& p) {
+void finite(const Vec3& p) {
   if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z))
     throw std::invalid_argument("Nonfinite mesh coordinate");
 }
 void index(int i, size_t n) {
   if (i < 0 || size_t(i) >= n) throw std::invalid_argument("Mesh index out of range");
 }
-void validateFaces(const std::vector<Vector3D>& x, const std::vector<Tri>& faces) {
+void validateFaces(const std::vector<Vec3>& x, const std::vector<Tri>& faces) {
   if (x.empty() || faces.empty()) throw std::invalid_argument("Empty fabric mesh");
   for (const auto& p : x) finite(p);
   for (const auto& t : faces) {
@@ -25,8 +25,8 @@ void validateFaces(const std::vector<Vector3D>& x, const std::vector<Tri>& faces
       throw std::invalid_argument("Degenerate fabric face");
   }
 }
-struct Ring { Vector3D center, area; };
-Ring ringGeometry(const std::vector<Vector3D>& x, const std::vector<int>& ids) {
+struct Ring { Vec3 center, area; };
+Ring ringGeometry(const std::vector<Vec3>& x, const std::vector<int>& ids) {
   if (ids.size()<3) throw std::invalid_argument("Boundary ring needs at least three vertices");
   std::set<int> unique;
   Ring r;
@@ -56,11 +56,11 @@ Ring ringGeometry(const std::vector<Vector3D>& x, const std::vector<int>& ids) {
 }
 }
 
-double openingArea(const std::vector<Vector3D>& x,const std::vector<int>& ring) {
+double openingArea(const std::vector<Vec3>& x,const std::vector<int>& ring) {
   return ringGeometry(x,ring).area.norm();
 }
 
-double tubeVolume(const std::vector<Vector3D>& x,const std::vector<Tri>& fabricTris,
+double tubeVolume(const std::vector<Vec3>& x,const std::vector<Tri>& fabricTris,
                   const std::vector<int>& bottomRing,const std::vector<int>& topRing) {
   validateFaces(x,fabricTris);
   std::map<Edge,std::vector<Edge>> edges;
@@ -75,7 +75,7 @@ double tubeVolume(const std::vector<Vector3D>& x,const std::vector<Tri>& fabricT
       throw std::invalid_argument("Nonmanifold or inconsistent fabric winding");
   }
   auto bottom=ringGeometry(x,bottomRing),top=ringGeometry(x,topRing);
-  Vector3D origin=bottom.center;
+  Vec3 origin=bottom.center;
   double volume=0;
   for(const auto& t:fabricTris) volume+=dot(x[t[0]]-origin,cross(x[t[1]]-origin,x[t[2]]-origin))/6;
   std::set<Edge> consumed;
@@ -99,14 +99,14 @@ double tubeVolume(const std::vector<Vector3D>& x,const std::vector<Tri>& fabricT
   return volume;
 }
 
-void addPressureForces(const std::vector<Vector3D>& x,const std::vector<Tri>& tris,
-                       double p_gauge,std::vector<Vector3D>& forces) {
+void addPressureForces(const std::vector<Vec3>& x,const std::vector<Tri>& tris,
+                       double p_gauge,std::vector<Vec3>& forces) {
   validateFaces(x,tris);
   if(!std::isfinite(p_gauge) || forces.size()!=x.size()) throw std::invalid_argument("Invalid pressure or force buffer size");
-  std::vector<Vector3D> result=forces;
+  std::vector<Vec3> result=forces;
   for(const auto& f:result) finite(f);
   for(const auto& t:tris) {
-    Vector3D f=p_gauge*cross(x[t[1]]-x[t[0]],x[t[2]]-x[t[0]])/6;
+    Vec3 f=p_gauge*cross(x[t[1]]-x[t[0]],x[t[2]]-x[t[0]])/6;
     for(int i:t) { result[i]+=f; finite(result[i]); }
   }
   forces.swap(result);
