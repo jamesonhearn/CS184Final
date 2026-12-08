@@ -22,8 +22,7 @@ __pycache__/
 docs/
 !/docs/
 /docs/*
-!/docs/CIPC-DESIGN.md
-!/docs/AIR-DANCER-LITERATURE.md
+!/docs/MODEL.md
 notes/
 scratch/
 *.local.md

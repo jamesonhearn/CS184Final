@@ -47,13 +47,13 @@ for mode in ('sealed', 'lumped', 'uniform'):
 	write(f'10ft-210pa-shear-{mode}.json', coupling(tenft, mode),
 		f'10 ft head60 armed dancer, 210 Pa, wall shear, pre-flow; coupling ladder: {mode}.')
 
-# C. Energy-consistency before/after (10 ft, the corrections of F-20, F-21, F-22 switched off).
+# C. Energy-consistency before/after (10 ft, each correction switched off).
 ec = copy.deepcopy(tenft)
 variants = {
 	'corrected': {},
-	'jetspeed': {'momentum_flux': {'face_speed': 'jet'}},                  # F-20 off
-	'nofeedback': {'momentum_flux': {'energy_feedback': False}},           # F-21 off
-	'velocitycarry': {'outside_air': {'added_mass_carry': 'velocity'}},    # F-22 off
+	'jetspeed': {'momentum_flux': {'face_speed': 'jet'}},                  # correction off
+	'nofeedback': {'momentum_flux': {'energy_feedback': False}},           # correction off
+	'velocitycarry': {'outside_air': {'added_mass_carry': 'velocity'}},    # correction off
 	'allold': {'momentum_flux': {'face_speed': 'jet', 'energy_feedback': False},
 		'outside_air': {'added_mass_carry': 'velocity'}},
 }

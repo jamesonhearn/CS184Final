@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gap runs before the final report (2026-12-03; see history/06-positioning.md, "Outline vs data"). From the repo root:
+# Supplementary runs: film-tube stiffness, self-weight buckling, extra 5.5 ft seeds. From the repo root:
 #   python3 paper_data/make_gap_configs.py      write the seed configs (once)
 #   bash paper_data/run_gaps.sh stiffness        is the film tube itself too stiff? (minutes)
 #   bash paper_data/run_gaps.sh buckle10         no-air self-weight, 10 s and with a 5 deg start bend (tens of minutes)
@@ -24,7 +24,7 @@ stiffness)
 	OMP_NUM_THREADS=2 "$PY" paper_data/stiffness_check.py --columns 12 16 20 > out/paper_data/stiffness-check.log 2>&1 &
 	# 3. Self-weight with no air at all (gravity only, 2 s): does the bare film tube stand?
 	#    Beam theory with the paper's EI buckles at gamma 7.84; film x1 is gamma 16.7. Compare with the
-	#    buckling study at ~3 m/s (x1, x2 stand; x4 falls), F-69.
+	#    buckling study at ~3 m/s (x1, x2 stand; x4 falls).
 	for k in 1 2 4; do
 		name=cros029-noair-x$k
 		out=out/paper_data/$name

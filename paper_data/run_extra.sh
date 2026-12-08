@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Extra data runs (2026-12-03). From the repo root:
+# Extra data runs. From the repo root:
 #   python3 paper_data/make_extra_configs.py     write configs (once)
 #   bash paper_data/run_extra.sh standup          6 Cros 2.9 cm stand-up runs at once, 2 threads each (minutes)
 #   bash paper_data/run_extra.sh buckle           4 Cros self-weight buckling runs (film x2/x4/x8, 16 columns), 2 s (minutes)

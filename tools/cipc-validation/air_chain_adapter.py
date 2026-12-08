@@ -2,7 +2,7 @@
 
 Explicit mode (default, same contract as PressureAdapter): advance the air,
 write band pressure loads into bodyForce, take one native step. Loads lag one
-step; this is unstable once the tube is split into small bands (AIR-CHAIN.md).
+step; this is unstable once the tube is split into small bands.
 
 Implicit mode (config "implicit_pressure": true; needs C-IPC patched with
 patch_cipc_gas.py): advance the air, then register each band's mass, volume

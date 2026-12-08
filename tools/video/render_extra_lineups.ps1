@@ -10,7 +10,7 @@
 #   .\tools\video\render_extra_lineups.ps1 -Blender ... -Draft          # 960x540, 16 samples, no motion blur
 # Outputs: out\video\shots\<shot>\frame_####.png, out\video\shots\<shot>.mp4, out\video\gifs\<shot>.gif (mp4 and gif
 # need ffmpeg on PATH).
-# Placard numbers: growth rates of the tip swing from paper_data RESULTS.md section 2 (lumped run matched to the full
+# Placard numbers: growth rates of the tip swing from the coupling-ladder runs (lumped run matched to the full
 # network's exit speed).
 param(
 	[Parameter(Mandatory = $true)][string]$Blender,

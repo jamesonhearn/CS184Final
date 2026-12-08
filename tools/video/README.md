@@ -88,22 +88,12 @@ Frames go to `out\video\shots\<shot>\`; with ffmpeg on PATH each shot also becom
 (transparent PNG; the render's color ramp is applied in Blender's color space, so shades differ slightly).
 Render one shot at a time: two Blender processes at once crashed in testing on a CPU-only machine.
 
-## Shots for the video (older notes) (storyboard: Claude project "AirDancer", `claude/video-storyboard-2026-12-04.md`)
+## Notes
 
-| Shot | Command sketch |
-|---|---|
-| Real vs sim split screen | `full.npz --style match --start <fold-0.5s> --offset ...` next to demo.mp4 in the editor |
-| Sealed vs full network | `full.npz sealed.npz --style pressure --start 4.2 --end 6.4 --speed 0.5` |
-| Hero fold (slow motion) | `full.npz --style pressure --camera orbit --start 4.3 --end 6.0 --speed 0.33 --motion-blur` |
-| Beauty / end card | `full.npz --style studio --camera orbit --start 3 --end 9` |
-
-Fold times in `5p5ft-85pa-sd052-dthalf-12s` (paper_data/results/ablation.csv): 3.5, 4.43, 6.57, 8.7, 10.73 s.
-
-Notes
 - Coordinates: OBJ y-up -> Blender z-up ((x, y, z) -> (x, -z, y)); floor z = 0. The blower box is a stand-in sized to
   the inlet ring and the solver's 0.45 m inlet height (a real unit is ~0.15 m).
 - Colors are per band (64 torso slices + arm slices), so the slices show as stripes; that is intentional.
-- Collapsed bands can show artefact pressures (findings F-13); the percentile ramp keeps them from dominating.
+- Collapsed bands can show artefact pressures; the percentile ramp keeps them from dominating.
 - Render speed: Eevee on a desktop GPU is typically well under a second per 1080p frame [Unverified on this machine];
   CPU-only software rendering took ~5 s per 960x540 frame in testing.
 
@@ -111,7 +101,7 @@ Notes
 
 - `render_bullet_long.ps1`: `21_bullet_time_long`, 10 s bullet time of one fold (5.2-6.2 s at 0.1x) + data panel.
 - `render_energy_lineup.ps1`: `22_energy_lineup`, static shot of the energy-bug set (fixed, each bug undone, all
-  undone; F-66) with placards; also writes `out/video/gifs/22_energy_lineup.gif`. Uses two options added for it:
+  undone) with placards; also writes `out/video/gifs/22_energy_lineup.gif`. Uses two options added for it:
   `--front-height F` (front camera lens height as a fraction of the dancer height) and `--placard-scale S`; gallery
   style is now lit when the camera is not `track`.
 - GIFs for slides: `out/video/gifs/` (15 fps, 960 px wide; 01 at 1200 px; `09_lot_pandown_small.gif` 12 fps 720 px).

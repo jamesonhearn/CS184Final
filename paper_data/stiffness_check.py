@@ -1,6 +1,6 @@
-"""Static bending stiffness of the simulated Cros film tube (gap check, 2026-12-03).
+"""Static bending stiffness of the simulated Cros film tube.
 
-Question: the buckling study (claude/final-runs-2026-12-03.md, F-69) found the model's 2.9 cm film tube 4-8.5x
+Question: self-weight buckling runs suggested the model's 2.9 cm film tube is 4-8.5x
 stiffer in bending than beam theory with the paper's EI (42e-4 N m^2, Cros et al. 2012 Table 1). This script measures
 the tube's bending stiffness directly, with no air and no gravity, so the shell alone is tested:
 

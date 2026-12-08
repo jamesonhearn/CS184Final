@@ -1,8 +1,8 @@
 # Air model (single chamber) and tube geometry
 
 Standalone C++ model of the air inside the tube, seen as one chamber with a uniform
-pressure (Task 2). In the air tests the tube volume is prescribed. The tube geometry
-(Task 3) computes that volume from the cloth mesh and turns the pressure into forces
+pressure. In the air tests the tube volume is prescribed. The tube geometry
+code computes that volume from the cloth mesh and turns the pressure into forces
 on the fabric vertices.
 
 ## Files
@@ -12,7 +12,7 @@ include/air_chamber.h   interface (AirParams, AirOutput, AirChamber)
 src/air_chamber.cpp     physics
 src/main.cpp            test scenarios, writes output/<scenario>.csv
 tests/air_checks.cpp     solver, boundary, and physical acceptance checks
-include/tube_geometry.h   tubeVolume, addPressureForces (Task 3)
+include/tube_geometry.h   tubeVolume, addPressureForces
 src/tube_geometry.cpp     geometry
 src/geometry_test.cpp     geometry tests on a meshed cylinder
 ```
@@ -91,7 +91,7 @@ errors from 44.15 to 24.52 to 13.05 Pa, and varying-volume errors from 3.10 to
 1.54 to 0.77 Pa against the fine reference. Select production timesteps for the
 required error tolerance; these fixtures are not a universal timestep bound.
 
-## Use in Task 3
+## Use with the tube geometry
 
 ```cpp
 AirParams params;               // real tube and blower values
@@ -136,7 +136,7 @@ start at zero pressure and finish at zero flow. It overrides the two analytic
 fan maxima and is interpolated linearly. Nonmonotone/stall branches need a
 different source model and are rejected, not silently sorted.
 
-## Tube geometry (Task 3)
+## Tube geometry
 
 The mesh is given by vertex positions `x` and triangles `tris` (3 vertex indices each,
 ordered so that the normal points out of the tube). `bottomRing` and `topRing` list the
@@ -206,8 +206,8 @@ step restores loads and marks the run failed; no mechanical rollback is promised
 fan area or a certified flow aperture. Overlapping/non-star-shaped projections
 produce an explicit geometry failure;
 there is no silent minimum-volume or area clamp. This adapter is therefore not
-yet robust to arbitrary collapsed outlet geometry. Multiple cells, constriction
-measurement, momentum/shear loads and Cros flutter-onset physics remain pending.
+robust to arbitrary collapsed outlet geometry. The multi-band air network with throats,
+momentum and wall loads is in `tools/cipc-validation/air_chain.py` (see `docs/MODEL.md`).
 Uniform pressure on an open straight cylinder has zero axial resultant; flat
 fabric annuli are real loaded surfaces, but virtual closure caps are not.
 
@@ -236,7 +236,6 @@ pressure-ramp/reopening, moving-volume convergence and momentum loads remain ope
 ## Placeholders
 
 Tube radius and height (`main.cpp`), outlet area and fan curve (`air_chamber.h`).
-Real values will come from Task 1 and from a blower spec sheet.
 No measured blower curve or calibrated discharge coefficient has been supplied.
 The defaults and test curves remain synthetic: passing these checks validates
 the equations/integration, not agreement with a physical experiment.

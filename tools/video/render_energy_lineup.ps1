@@ -1,14 +1,14 @@
-# Shot 22_energy_lineup: the three energy bookkeeping bugs side by side in one static shot (F-20, F-21, F-22, F-66).
+# Shot 22_energy_lineup: the three energy bookkeeping bugs side by side in one static shot.
 # Separate from render_shots.ps1 (does not change any other shot). Run from the repo root in PowerShell:
 #   .\tools\video\render_energy_lineup.ps1 -Blender "C:\Program Files\Blender Foundation\Blender 5.0\blender.exe"
 #   .\tools\video\render_energy_lineup.ps1 -Blender ... -Draft      # 960x540, 16 samples, no motion blur (fast check)
 #
 # Five copies of the same case (paper_data energy set: head 85 %, 210 Pa, 3 s, released from a 40 deg lean), left to
-# right in order of peak fabric kinetic energy. Placard: peak fabric KE, max lean (F-66).
+# right in order of peak fabric kinetic energy. Placard: peak fabric KE, max lean.
 #   energy-head85-corrected-3s      all three fixes                       1.69 J  28.6 deg
-#   energy-head85-nofeedback-3s     F-21 undone: fabric work not charged to the blower    1.85 J  31.2 deg
-#   energy-head85-jetspeed-3s       F-20 undone: turning force from throat jet speed      2.26 J  35.4 deg
-#   energy-head85-velocitycarry-3s  F-22 undone: outside-air mass restarted each step     2.65 J  37.1 deg
+#   energy-head85-nofeedback-3s     undone: fabric work not charged to the blower    1.85 J  31.2 deg
+#   energy-head85-jetspeed-3s       undone: turning force from throat jet speed      2.26 J  35.4 deg
+#   energy-head85-velocitycarry-3s  undone: outside-air mass restarted each step     2.65 J  37.1 deg
 #   energy-head85-allold-3s         all three bugs                        3.61 J  47.7 deg
 # Simulated 0-3 s at half speed = 6 s, 181 frames. Static camera, slightly above the dancers.
 # Output: out\video\shots\22_energy_lineup\frame_####.png, 22_energy_lineup.mp4, and out\video\gifs\22_energy_lineup.gif

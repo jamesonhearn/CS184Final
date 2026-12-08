@@ -1,4 +1,4 @@
-# Render every shot of the final video (storyboard: Claude project "AirDancer", claude/video-storyboard-2026-12-04.md).
+# Render every shot of the final video.
 # Run from the repo root in PowerShell:
 #   .\tools\video\render_shots.ps1 -Blender "C:\Program Files\Blender Foundation\Blender 5.0\blender.exe"
 #   .\tools\video\render_shots.ps1 -Blender ... -Only 01,03        # just some shots
@@ -62,12 +62,12 @@ $shots = [ordered]@{
 	# closing: from the 85 Pa dancer out to a high wide view (fade out in the editor)
 	'12_lot_pullout'  = $lot + @('--style', 'carlot', '--camera', 'pullout', '--focus', '2', '--start', '1.0', '--end', '11.0')
 	# ---- bloopers (13 is a separate Blender scene, see below)
-	# 10 ft open tube, single-ring throats sealed the folds (F-05): it collapses into a heap and never gets back up
+	# 10 ft open tube, single-ring throats sealed the folds: it collapses into a heap and never gets back up
 	'14_blooper_collapse' = @("$V\blooper\open-br430-2s.npz", '--style', 'studio', '--start', '0', '--end', '2', '--zoom', '1.4')
-	# Cros film tube with the woven-fabric (tension-field) model creases like paper (F-43, F-44); 10x slow motion
+	# Cros film tube with the woven-fabric (tension-field) model creases like paper; 10x slow motion
 	'15_blooper_crease'   = @("$V\blooper\c029-hold18-shear-bend10.npz", '--style', 'studio', '--no-ground', '--no-blower',
 	                      '--start', '0', '--end', '0.23', '--speed', '0.1')
-	# Cros tube collapses at 22 m/s; after a collapse one frame took minutes (F-38): freeze the last frame in the editor
+	# Cros tube collapses at 22 m/s; after a collapse one frame took minutes: freeze the last frame in the editor
 	'16_blooper_stall'    = @("$V\blooper\c029-hold22-film.npz", '--style', 'studio', '--no-ground', '--no-blower',
 	                      '--start', '0', '--end', '0.83', '--speed', '0.5')
 	# ---- progression lineup (added 12-05): camera glides along runs in date order; each starts playing as the camera
@@ -104,7 +104,7 @@ $shots = [ordered]@{
 	'20_cutaway_slices' = @($A, '--style', 'pressure', '--cutaway', '--discs', '--camera', 'orbit', '--orbit-deg', '60',
 	                      '--cam-height', '0.95', '--zoom', '1.25', '--start', '4.6', '--end', '8.2', '--speed', '0.5') + $p55
 }
-# shot 13: packet solver's gas mesh inverting at the fold (F-04)
+# shot 13: packet solver's gas mesh inverting at the fold
 $packet = @("$V\blooper\elastic-geometry-comparison-1s-v1.npz", "$V\blooper\packet_failed_geometry.npz")
 
 $ffmpeg = Get-Command ffmpeg -ErrorAction SilentlyContinue

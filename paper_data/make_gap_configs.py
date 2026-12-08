@@ -1,4 +1,4 @@
-"""Configs for the gap runs (paper_data/run_gaps.sh), 2026-12-03. Run from the repo root:
+"""Configs for the supplementary runs (paper_data/run_gaps.sh). Run from the repo root:
     python3 paper_data/make_gap_configs.py
 Only the blower-noise seed differs from the existing 5.5 ft configs (extra-5p5ft-*-shear-fan3.json, seed 1).
 """
