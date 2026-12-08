@@ -1,0 +1,13 @@
+{
+  "name": "10 ft lightweight textile proxy: open tube",
+  "height_m": 3.048,
+  "diameter_m": 0.3048,
+  "outlet_area_ratio": 1.0,
+  "taper_height_m": 0.0,
+  "provenance": {
+    "height_and_diameter": "Kleen-Rite 10 Foot Inflatable Nylon Silk Yellow Air Dancer listing, dimensions 10 ft H x 12 in D",
+    "product_source": "https://kleen-ritecorp.com/p-40250-10-foot-inflatable-nylon-silk-yellow-air-dancer-with-fan-blower.aspx",
+    "open_top": "Simplified Vertitube comparison, not a verified outlet specification for the selected product",
+    "construction": "Circular straight tube, no arms/head detail or seam reinforcement; base ring is cuff attachment proxy"
+  }
+}

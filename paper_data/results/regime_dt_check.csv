@@ -1,0 +1,8 @@
+case,step,run,max_lean,excursions15,folds_after3p5,last2s_max_lean,settled_from_s,min_top,regime
+"210 Pa, head 60 %, 6 % noise",1/240 s,12in-lw-210pa-nocol-shear-fan6-12s,34.8,3,1,0.0,5.3,0.73,"bursts, then stands"
+"210 Pa, head 60 %, 6 % noise",1/480 s,12in-lw-210pa-nocol-shear-fan6-dthalf-12s,21.5,1,0,0.0,2.9,1.0,recovers and stands
+"210 Pa, head 62 %, 6 % noise",1/240 s,12in-lw-210pa-nocol-shear-head62-fan6-12s,40.7,5,1,0.0,7.0,0.71,"bursts, then stands"
+"210 Pa, head 62 %, 6 % noise",1/480 s,12in-lw-210pa-nocol-shear-head62-fan6-dthalf-12s,36.7,10,5,36.6,,0.8,sustained sway/folding
+"210 Pa, head 64 %, 3 % noise",1/240 s,12in-lw-210pa-nocol-shear-fan3-head64-12s,40.7,10,2,34.0,,0.82,sustained sway/folding
+"210 Pa, head 64 %, 3 % noise",1/480 s,12in-lw-210pa-nocol-shear-fan3-head64-dthalf-12s,39.2,11,4,36.6,,0.77,sustained sway/folding
+"158 Pa, head 60 %, 3 % noise (current model)",1/480 s,12in-lw-158pa-nocol-shear-fan3-dthalf-12s,42.4,9,6,35.4,,0.76,sustained sway/folding

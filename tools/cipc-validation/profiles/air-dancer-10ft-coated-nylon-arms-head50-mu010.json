@@ -1,0 +1,36 @@
+{
+  "name": "air-dancer-10ft-coated-nylon-v1-arms-head50-mu010",
+  "reference_family": "coated-nylon-v1",
+  "constitutive_model": "isotropic-strain-limited",
+  "height_m": 3.048,
+  "diameter_m": 0.3048,
+  "outlet_shape": "flat_cap",
+  "outlet_area_ratio": 0.5,
+  "taper_height_m": 0.0,
+  "cap_radial_segments": 3,
+  "initial_bend_degrees": 1.0,
+  "contact_activation_m": 0.001,
+  "material": {
+    "surface_density_kg_m2": 0.052,
+    "reference_thickness_m": 6e-05,
+    "membrane_stiffness_n_m": 26.1078,
+    "poisson": 0.243,
+    "bending_rigidity_n_m": 1e-06,
+    "contact_thickness_m": 6e-05,
+    "contact_friction_coefficient": 0.1
+  },
+  "strain_limiting": {
+    "limit": 1.02,
+    "activation": 1.0,
+    "surface_stiffness_n_m": 0.318
+  },
+  "provenance": {
+    "geometry": "Kleen-Rite nominal 10 ft height and 12 in diameter; torso with a flat head cap half open (head vent area = 0.5 torso area) and two arms added by tube.py --arms (default proportions: arm diameter 0.45 D, root at 0.75 H, length 0.31 H, 35 degrees from vertical)",
+    "fabric": "Surface density 52 g/m2: midpoint of 190T polyester taffeta listings (47-57 g/m2) for the LookOurWay 10 ft dancer (190T taffeta); other membrane values are the retained surrogate (earlier: Ripstop by the Roll 1.1 oz silnylon, 41 g/m2)",
+    "fabric_source": "https://cdn.shopify.com/s/files/1/0261/6507/files/1.1_oz_Silnylon.pdf",
+    "outlet": "Flat annulus and quarter-area opening are selected construction parameters",
+    "mechanics": "Retained C-IPC cloth-surrogate membrane and upper-barrier law; independent bending rigidity; stretch limit 1.02 (low-stretch woven nylon; the C-IPC cotton recipe's 1.0608 let the envelope stretch ~5.6 % at ~150 Pa). Not a measured value.",
+    "mounting": "Fixed inlet loop 0.45 m above ground; no seam/cuff reinforcement",
+    "environment": "Earth gravity; no wind, explicit material damping, pressure or fan; impermeable baseline reserved for future air module"
+  }
+}

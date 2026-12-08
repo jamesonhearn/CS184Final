@@ -1,0 +1,23 @@
+{
+ "comment": "Cros et al. 2012 recreation, d=2.9 cm L=0.95 m: target exit speed 26.2 m/s = 0.8 x reported onset 32.8 m/s. Blower curve not reported (centrifugal, 0-40 m/s free at 4 cm exit, potentiometer): ASSUMED quadratic fan with 2500 Pa shutoff, Q_fan_max set so the operating point (estimated base gauge 686 Pa = dynamic head x (1 + 0.02 L/d)) gives the target flow 17.33 L/s. Check the exit speed in coupling records.",
+ "bands": 64,
+ "implicit_pressure": true,
+ "integrator": "implicit",
+ "p_fan_max": 2500,
+ "Q_fan_max": 0.020347,
+ "Cd_out": 0.6,
+ "Cd_ring": 0.8,
+ "outside_air": {
+  "internal_added_mass": true,
+  "external_added_mass": true,
+  "drag_coefficient": 1.2
+ },
+ "momentum_flux": {
+  "spread_diameters": 1.0
+ },
+ "gas_coupling": "network",
+ "step_control": {
+  "max_mismatch_pa": 250,
+  "max_halvings": 2
+ }
+}

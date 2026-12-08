@@ -1,0 +1,4 @@
+tube_cm,EI_Nm2,beta,gamma_L095,theory_at_this_gamma,theory_flutter_u_at_gamma0,measured_onset_m_s,measured_onset_u,u_per_m_s
+1.5,0.0006,0.051,-57.8,no stable state at any u,4.14,20.9,11.8,0.5648
+2.2,0.0021,0.074,-24.8,no stable state at any u,4.235,27.7,12.26,0.4428
+2.9,0.0042,0.095,-16.73,no stable state at any u,4.33,32.8,13.54,0.4127

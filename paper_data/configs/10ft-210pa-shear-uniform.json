@@ -1,0 +1,26 @@
+{
+ "comment": "10 ft head60 armed dancer, 210 Pa, wall shear, pre-flow; coupling ladder: uniform.",
+ "bands": 1,
+ "arm_bands": 1,
+ "implicit_pressure": true,
+ "integrator": "implicit",
+ "p_fan_max": 210.0,
+ "Q_fan_max": 0.9911,
+ "Cd_out": 0.6,
+ "Cd_ring": 0.8,
+ "outside_air": {
+  "internal_added_mass": true,
+  "external_added_mass": true,
+  "drag_coefficient": 1.2
+ },
+ "gas_coupling": "network",
+ "step_control": {
+  "max_mismatch_pa": 250,
+  "max_halvings": 2
+ },
+ "preflow_s": 0.5,
+ "wall_flow_loads": {
+  "static_pressure": false,
+  "wall_shear": true
+ }
+}

@@ -1,0 +1,7 @@
+case,arm,run,simulated_s,folds_after_3p5s,fold_starts_s,interval_median_s,lowest_top,recovery_median_s,crease_climb_m_s,step_control_rejections,newton_iterations_total,wall_time_h_shared_machine
+5.5ft 85Pa dt/2,A full network,5p5ft-85pa-sd052-dthalf-12s,10.8,5,3.5;4.43;6.57;8.7;10.73,2.08,0.44-0.52,0.53,1.69,4,,4.6
+5.5ft 85Pa dt/2,B step control off,5p5ft-85pa-sd052-dthalf-nostep-12s,12.0,5,3.5;4.47;6.63;8.8;10.87,2.11,0.42-0.52,0.52,1.71,0,125793,5.1
+5.5ft 85Pa dt/2,C sealed bands,5p5ft-85pa-sd052-dthalf-sealed-12s,12.0,0,,,1.00 (never folds),,none (no crease),0,28087,1.6
+10ft head63 dt/2,A full network,12in-lw-210pa-nocol-shear-head63-fan6-dthalf-12s,12.0,3,4.77;6.93;9.2,2.2,0.81,0.33,,23,98765,3.7
+10ft head63 dt/2,B step control off,12in-lw-210pa-nocol-shear-head63-fan6-dthalf-nostep-12s,12.0,4,4.83;7.17;9.43;11.73,2.3,0.83-0.85,0.30,,0,98117,3.7
+10ft head63 dt/2,C sealed bands,12in-lw-210pa-nocol-shear-head63-fan6-dthalf-sealed-12s,12.0,0,,,1.00 (never folds),,,0,23691,1.2

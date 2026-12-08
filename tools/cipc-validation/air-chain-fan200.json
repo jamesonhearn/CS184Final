@@ -1,0 +1,10 @@
+{
+  "bands": 8,
+  "implicit_pressure": true,
+  "integrator": "implicit",
+  "Cd_out": 0.6,
+  "Cd_ring": 0.8,
+  "comment": "fan200: p_fan_max 200.0 Pa, Q_fan_max 0.75 m^3/s (affinity-scaled). Not calibrated.",
+  "p_fan_max": 200.0,
+  "Q_fan_max": 0.75
+}

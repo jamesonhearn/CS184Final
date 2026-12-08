@@ -20,6 +20,10 @@ __pycache__/
 
 # Local/private docs and scratch artifacts
 docs/
+!/docs/
+/docs/*
+!/docs/CIPC-DESIGN.md
+!/docs/AIR-DANCER-LITERATURE.md
 notes/
 scratch/
 *.local.md
@@ -27,3 +31,24 @@ scratch/
 # Local editor/session state
 .vscode/
 .copilot/
+/.github/copilot-instructions.md
+
+# Air-chain session artifacts (already applied / local only)
+/airchain-*.patch
+/airchain-*.patch.txt
+/AIRCHAIN-SESSION-NOTES.md
+/*.xlsx
+/*.mp4
+
+# Large run archives
+*.tar.zst
+
+# LaTeX build outputs (main.pdf is the only committed PDF)
+paper/*.aux
+paper/*.bbl
+paper/*.blg
+paper/*.out
+paper/*.log
+paper/*.synctex.gz
+paper/*.pdf
+!paper/main.pdf
